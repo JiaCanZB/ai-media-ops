@@ -1,4 +1,4 @@
-"""中枢 AI 工具抽象契约：所有接入中枢的 AI 工具（GrokBot / Muse / Mock）均需支持全流程能力。"""
+"""中枢 AI 工具抽象契约：GrokBot / Muse / DeepSeek / Mock 均覆盖全流程能力。"""
 from __future__ import annotations
 
 import json
@@ -16,13 +16,14 @@ class ToolResult:
     model: str
     tokens_in: int = 0
     tokens_out: int = 0
+    cache_hit_tokens: int = 0
     cost_cny: float = 0.0
+    reasoning_content: str = ""
 
     @property
     def total_tokens(self) -> int:
         return self.tokens_in + self.tokens_out
 
-    # 兼容旧命名
     @property
     def engine(self) -> str:
         return self.tool
@@ -48,6 +49,19 @@ def extract_json(text: str) -> dict:
     return obj
 
 
+def append_reasoning_turn(messages: list[dict], assistant_message: dict) -> list[dict]:
+    """DeepSeek 推理模式多轮工具调用规范：必须原样保留并回传历史 reasoning_content。"""
+    msg = {
+        "role": assistant_message.get("role", "assistant"),
+        "content": assistant_message.get("content", ""),
+    }
+    if "tool_calls" in assistant_message:
+        msg["tool_calls"] = assistant_message["tool_calls"]
+    if "reasoning_content" in assistant_message and assistant_message["reasoning_content"] is not None:
+        msg["reasoning_content"] = assistant_message["reasoning_content"]
+    return [*messages, msg]
+
+
 def post_openai_compatible(
     *,
     base_url: str,
@@ -58,9 +72,11 @@ def post_openai_compatible(
     step: str,
     tool_name: str,
     price_in_per_1k: float = 0.0,
+    price_cache_hit_per_1k: float = 0.0,
     price_out_per_1k: float = 0.0,
+    extra_payload: dict | None = None,
 ) -> ToolResult:
-    """统一 OpenAI 兼容协议调用封装，供 GrokBot 与 Muse 工具复用。"""
+    """统一 OpenAI 兼容协议封装：静态 system 前缀置前以命中前缀缓存，并记录缓存与推理信息。"""
     import httpx  # 延迟导入：无依赖模式下不影响离线运行与测试
 
     url = base_url.rstrip("/") + "/chat/completions"
@@ -68,7 +84,7 @@ def post_openai_compatible(
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    payload = {
+    payload: dict = {
         "model": model,
         "messages": [
             {"role": "system", "content": system},
@@ -77,14 +93,29 @@ def post_openai_compatible(
         "temperature": 0.3 if step in {"score", "qc", "report", "analyze", "learn"} else 0.7,
         "response_format": {"type": "json_object"},
     }
+    if extra_payload:
+        payload.update(extra_payload)
+
     resp = httpx.post(url, headers=headers, json=payload, timeout=60)
     resp.raise_for_status()
     body = resp.json()
-    raw = body["choices"][0]["message"]["content"]
+    message = body["choices"][0]["message"]
+    raw = message.get("content") or ""
+    reasoning_content = message.get("reasoning_content") or ""
+
     usage = body.get("usage", {})
     tokens_in = int(usage.get("prompt_tokens", 0))
     tokens_out = int(usage.get("completion_tokens", 0))
-    cost_cny = (tokens_in / 1000.0) * price_in_per_1k + (tokens_out / 1000.0) * price_out_per_1k
+    details = usage.get("prompt_tokens_details") or {}
+    cache_hit = int(usage.get("prompt_cache_hit_tokens", details.get("cached_tokens", 0)) or 0)
+    uncached_in = max(0, tokens_in - cache_hit)
+
+    hit_rate = price_cache_hit_per_1k if price_cache_hit_per_1k > 0 else price_in_per_1k
+    cost_cny = (
+        (uncached_in / 1000.0) * price_in_per_1k
+        + (cache_hit / 1000.0) * hit_rate
+        + (tokens_out / 1000.0) * price_out_per_1k
+    )
     return ToolResult(
         data=extract_json(raw),
         raw=raw,
@@ -92,7 +123,9 @@ def post_openai_compatible(
         model=model,
         tokens_in=tokens_in,
         tokens_out=tokens_out,
+        cache_hit_tokens=cache_hit,
         cost_cny=round(cost_cny, 6),
+        reasoning_content=reasoning_content,
     )
 
 
@@ -111,3 +144,4 @@ class BaseHubTool:
         context: dict | None = None,
     ) -> ToolResult:
         raise NotImplementedError
+

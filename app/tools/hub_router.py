@@ -1,19 +1,28 @@
-"""中枢双工具路由器：GrokBot 与 Muse 平级挂载于中枢，支持单选切换、互备降级与双工具对照赛马。"""
+"""中枢三工具路由器：GrokBot、Muse、DeepSeek 平级挂载于中枢，含执行 Trace 追踪与互备降级。"""
 from __future__ import annotations
 
+import time
+import uuid
+
 from app.config import SETTINGS
+from app.db import now, session
 from app.hub import heal
 from app.notify import notify
 from app.tools.base import BaseHubTool, ToolResult
+from app.tools.deepseek import DeepSeekTool
 from app.tools.grokbot import GrokBotTool
 from app.tools.mock import MockTool
 from app.tools.muse import MuseTool
+
+PEER_TOOLS = ("grokbot", "muse", "deepseek")
 
 TOOL_ALIASES = {
     "grok": "grokbot",
     "gorkbot": "grokbot",
     "grokbot": "grokbot",
     "muse": "muse",
+    "deepseek": "deepseek",
+    "ds": "deepseek",
     "mock": "mock",
 }
 
@@ -29,6 +38,8 @@ def build_tool(name: str | None) -> BaseHubTool:
         return GrokBotTool()
     if key == "muse":
         return MuseTool()
+    if key == "deepseek":
+        return DeepSeekTool()
     return MockTool()
 
 
@@ -36,7 +47,7 @@ def tool_catalog(db=None) -> list[dict]:
     """返回中枢可用 AI 工具清单及其配置/熔断状态。"""
     circuits = heal.circuit_states(db=db)
     out = []
-    for name in ("grokbot", "muse", "mock"):
+    for name in (*PEER_TOOLS, "mock"):
         instance = build_tool(name)
         c = circuits.get(name, {"fails": 0, "open": False})
         out.append(
@@ -51,6 +62,57 @@ def tool_catalog(db=None) -> list[dict]:
             }
         )
     return out
+
+
+def _record_trace(
+    *,
+    trace_id: str,
+    task_id: str,
+    step: str,
+    tool: str,
+    model: str,
+    path_type: str,
+    status: str,
+    latency_ms: int,
+    tokens_in: int = 0,
+    tokens_out: int = 0,
+    cache_hit_tokens: int = 0,
+    cost_cny: float = 0.0,
+    error: str = "",
+    db=None,
+) -> None:
+    try:
+        with session(db) as con:
+            con.execute(
+                "INSERT INTO traces(trace_id, task_id, step, tool, model, path_type, status, "
+                "latency_ms, tokens_in, tokens_out, cache_hit_tokens, cost_cny, error, created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    trace_id,
+                    task_id,
+                    step,
+                    tool,
+                    model,
+                    path_type,
+                    status,
+                    latency_ms,
+                    tokens_in,
+                    tokens_out,
+                    cache_hit_tokens,
+                    cost_cny,
+                    error,
+                    now(),
+                ),
+            )
+    except Exception:
+        # 追踪日志写入失败不阻断主流程
+        pass
+
+
+def recent_traces(limit: int = 20, db=None) -> list[dict]:
+    with session(db) as con:
+        rows = con.execute("SELECT * FROM traces ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+        return [dict(r) for r in rows]
 
 
 def _candidate_chain(preferred: str | None = None) -> list[str]:
@@ -69,11 +131,14 @@ def run_step(
     user: str,
     context: dict | None = None,
     preferred: str | None = None,
+    task_id: str = "",
+    path_type: str = "slow",
     db=None,
 ) -> ToolResult:
-    """按中枢路由链执行任意环节：主工具 → 备用工具 → 离线 Mock 兜底。"""
+    """按中枢路由链执行任意环节：主工具 → 备用工具 → 离线 Mock 兜底，并记录 Trace。"""
     chain = _candidate_chain(preferred)
     budget_ok = heal.budget_ok(0, db=db)
+    trace_id = f"TR-{uuid.uuid4().hex[:10]}"
 
     for idx, name in enumerate(chain):
         tool = build_tool(name)
@@ -84,18 +149,61 @@ def run_step(
             if not budget_ok or heal.circuit_open(name, db=db):
                 continue
 
+        t0 = time.monotonic()
         try:
             res = tool.execute(step, system, user, context=context)
+            latency_ms = int((time.monotonic() - t0) * 1000)
             heal.record_success(name, db=db)
             heal.record_cost(step, res.tool, res.total_tokens, res.cost_cny, db=db)
+            _record_trace(
+                trace_id=trace_id,
+                task_id=task_id,
+                step=step,
+                tool=res.tool,
+                model=res.model,
+                path_type=path_type,
+                status="ok",
+                latency_ms=latency_ms,
+                tokens_in=res.tokens_in,
+                tokens_out=res.tokens_out,
+                cache_hit_tokens=res.cache_hit_tokens,
+                cost_cny=res.cost_cny,
+                db=db,
+            )
             return res
         except Exception as exc:
+            latency_ms = int((time.monotonic() - t0) * 1000)
             heal.record_failure(name, db=db)
+            _record_trace(
+                trace_id=trace_id,
+                task_id=task_id,
+                step=step,
+                tool=name,
+                model="",
+                path_type=path_type,
+                status="error",
+                latency_ms=latency_ms,
+                error=str(exc),
+                db=db,
+            )
             next_name = chain[idx + 1] if idx + 1 < len(chain) else "mock"
             notify(f"中枢工具 {name} 在环节 {step} 失败，切换至 {next_name}：{exc}", level="warn")
 
+    t0 = time.monotonic()
     res = MockTool().execute(step, system, user, context=context)
+    latency_ms = int((time.monotonic() - t0) * 1000)
     heal.record_cost(step, res.tool, res.total_tokens, res.cost_cny, db=db)
+    _record_trace(
+        trace_id=trace_id,
+        task_id=task_id,
+        step=step,
+        tool=res.tool,
+        model=res.model,
+        path_type=path_type,
+        status="fallback_ok",
+        latency_ms=latency_ms,
+        db=db,
+    )
     return res
 
 
@@ -104,19 +212,21 @@ def compare_tools(
     system: str,
     user: str,
     context: dict | None = None,
-    tools: tuple[str, ...] = ("grokbot", "muse"),
+    tools: tuple[str, ...] = PEER_TOOLS,
+    task_id: str = "",
     db=None,
 ) -> dict:
-    """双工具对照赛马：同时用 GrokBot 与 Muse 执行同一任务（未配置的外部工具自动回退 mock 演示并标明）。"""
+    """多工具对照赛马：并行/依次用 GrokBot、Muse、DeepSeek 执行同一任务。"""
     results = {}
     for name in tools:
         canonical = normalize_tool_name(name)
-        res = run_step(step, system, user, context=context, preferred=canonical, db=db)
+        res = run_step(step, system, user, context=context, preferred=canonical, task_id=task_id, db=db)
         results[canonical] = {
             "requested_tool": canonical,
             "actual_tool": res.tool,
             "model": res.model,
             "tokens": res.total_tokens,
+            "cache_hit_tokens": res.cache_hit_tokens,
             "cost_cny": res.cost_cny,
             "data": res.data,
         }
