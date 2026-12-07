@@ -98,6 +98,33 @@ CREATE TABLE IF NOT EXISTS system_state (
   value TEXT,
   updated_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS traces (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  trace_id TEXT,
+  task_id TEXT,
+  step TEXT,
+  tool TEXT,
+  model TEXT,
+  path_type TEXT DEFAULT 'slow',
+  status TEXT,
+  latency_ms INTEGER DEFAULT 0,
+  tokens_in INTEGER DEFAULT 0,
+  tokens_out INTEGER DEFAULT 0,
+  cache_hit_tokens INTEGER DEFAULT 0,
+  cost_cny REAL DEFAULT 0,
+  error TEXT,
+  created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS thread_notes (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id TEXT,
+  content_id TEXT,
+  author TEXT,
+  note TEXT,
+  created_at TEXT
+);
 """
 
 

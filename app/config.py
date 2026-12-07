@@ -56,7 +56,7 @@ class Settings:
     # 存储
     db_path: Path = Path(os.getenv("OPS_DB", str(DATA_DIR / "ops.db")))
 
-    # 中枢双 AI 工具（v0.0.2：grokbot 与 muse 为平级全栈工具；兼容旧变量 OPS_ENGINE）
+    # 中枢三套 AI 工具（GrokBot / Muse / DeepSeek 为平级全栈工具；兼容旧变量 OPS_ENGINE）
     tool: str = _str("OPS_TOOL", "mock", legacy_name="OPS_ENGINE")
     fallback_tool: str = _str("OPS_FALLBACK_TOOL", "mock", legacy_name="OPS_FALLBACK_ENGINE")
 
@@ -74,16 +74,26 @@ class Settings:
     muse_price_in_per_1k: float = _float("MUSE_PRICE_IN_PER_1K", "0")
     muse_price_out_per_1k: float = _float("MUSE_PRICE_OUT_PER_1K", "0")
 
+    # 工具 3：DeepSeek
+    deepseek_base_url: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+    deepseek_api_key: str = os.getenv("DEEPSEEK_API_KEY", "")
+    deepseek_model: str = os.getenv("DEEPSEEK_MODEL", "")
+    deepseek_price_in_per_1k: float = _float("DEEPSEEK_PRICE_IN_PER_1K", "0")
+    deepseek_price_cache_hit_per_1k: float = _float("DEEPSEEK_PRICE_CACHE_HIT_PER_1K", "0")
+    deepseek_price_out_per_1k: float = _float("DEEPSEEK_PRICE_OUT_PER_1K", "0")
+    deepseek_thinking: bool = os.getenv("DEEPSEEK_THINKING", "0").strip().lower() in {"1", "true", "yes"}
+
     # 告警
     notify_webhook: str = os.getenv("NOTIFY_WEBHOOK", "")
 
-    # 中枢护栏
+    # 中枢与 Super-Agent Watchdog 护栏
     daily_budget_cny: float = _float("DAILY_BUDGET_CNY", "20")
     failure_rate_threshold: float = _float("FAILURE_RATE_THRESHOLD", "0.3")
     backlog_threshold: int = _int("BACKLOG_THRESHOLD", "50")
     circuit_fail_threshold: int = _int("CIRCUIT_FAIL_THRESHOLD", "3")
     circuit_cooldown_sec: int = _int("CIRCUIT_COOLDOWN_SEC", "300")
     retry_base_sec: int = _int("RETRY_BASE_SEC", "30")
+    task_timeout_sec: int = _int("TASK_TIMEOUT_SEC", "300")
     scheduler_interval_sec: int = _int("SCHEDULER_INTERVAL_SEC", "60")
 
     # 向后兼容属性别名
