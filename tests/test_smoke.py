@@ -17,6 +17,7 @@ from app.tools import hub_router
 from app.tools.deepseek import DeepSeekTool
 from app.tools.grokbot import GrokBotTool
 from app.tools.muse import MuseTool
+from app.rules import load_rule
 
 
 class HubAndPipelineTests(unittest.TestCase):
@@ -204,4 +205,46 @@ class HubAndPipelineTests(unittest.TestCase):
             row = con.execute("SELECT state, attempt FROM tasks WHERE id = ?", (tid,)).fetchone()
         self.assertEqual(row["state"], S.QUEUED)
         self.assertEqual(row["attempt"], 1)
+
+    def test_multi_platform_formats_x_280_and_bilingual_qc(self) -> None:
+        platforms = load_rule("platforms", db=self.db_path)
+        for p in ("douyin", "kuaishou", "xhs", "channels", "x", "tiktok", "facebook"):
+            self.assertIn(p, platforms)
+
+        # 1) X 短帖：生成 <=280 字符且包含英文 CTA 可直接通过
+        self._seed_pair("T-x", "C-x", title="Stop guessing content ops")
+        with db.session(self.db_path) as con:
+            con.execute("UPDATE contents SET platform = 'x', format = 'post' WHERE id = 'C-x'")
+        w_x = writer.write_script("C-x", db=self.db_path)
+        self.assertLessEqual(w_x["script_chars"], 280)
+        q_x = qc.check("C-x", db=self.db_path)
+        self.assertTrue(q_x["passed"])
+
+        # 2) X 超 280 字符拦截 + 英文禁止词拦截
+        with db.session(self.db_path) as con:
+            con.execute("UPDATE contents SET script_md = ? WHERE id = 'C-x'", ("Follow us! " + "a" * 280,))
+        q_x_over = qc.check("C-x", db=self.db_path)
+        self.assertFalse(q_x_over["passed"])
+
+        with db.session(self.db_path) as con:
+            con.execute("UPDATE contents SET script_md = ? WHERE id = 'C-x'", ("100% Guaranteed profit, follow now!",))
+        q_x_ban = qc.check("C-x", db=self.db_path)
+        self.assertFalse(q_x_ban["passed"])
+
+        # 3) 小红书图文结构与英文高风险识别
+        self._seed_pair("T-xhs", "C-xhs", title="小红书图文测试")
+        with db.session(self.db_path) as con:
+            con.execute("UPDATE contents SET platform = 'xhs', format = 'image_text' WHERE id = 'C-xhs'")
+        writer.write_script("C-xhs", db=self.db_path)
+        with db.session(self.db_path) as con:
+            xhs_md = con.execute("SELECT script_md FROM contents WHERE id = 'C-xhs'").fetchone()["script_md"]
+        self.assertIn("图集结构", xhs_md)
+
+        self._seed_pair("T-fb", "C-fb", title="Best financial advice for beginners")
+        with db.session(self.db_path) as con:
+            con.execute("UPDATE contents SET platform = 'facebook', format = 'post' WHERE id = 'C-fb'")
+        writer.write_script("C-fb", db=self.db_path)
+        q_fb = qc.check("C-fb", db=self.db_path)
+        self.assertEqual(q_fb["risk_level"], "high")
+        self.assertEqual(q_fb["gate"]["decision"], "manual_review")
 
