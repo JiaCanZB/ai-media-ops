@@ -13,6 +13,10 @@ All notable changes to `ai-media-ops` will be documented in this file.
   - 新增 `thread_notes` 表与 `tasks.append_thread_note` / `cli note` 线程上下文直通能力，人工补充指令自动注入 Worker 上下文。
   - 新增 `tasks.recover_stalled` Watchdog 巡检，集成于 `health.guard()` 自动恢复超时卡死的 `running` 任务。
   - 新增三工具平级路由、Super-Agent Watchdog 与线程直通单元测试。
+- **7 平台扩展与双语质检增强**：
+  - `app/rules/platforms.json` 补齐 `x`、`tiktok`、`facebook`（含 `format`、`language`、`max_script_chars`、`max_title_chars`）。
+  - `app/tools/mock.py` 与 `app/prompts/writer_v1.md` 支持按 `video` / `image_text` / `post` 与中/英文分模板生成（`x` 严格 `≤ 280` 字符）。
+  - `app/rules/bans.json`、`app/agents/qc.py` 与 `MockTool._qc` 补全英文禁词/高风险词、英文 CTA 识别及标题字数校验。
 
 ## [0.0.2] - 2026-12-07
 
