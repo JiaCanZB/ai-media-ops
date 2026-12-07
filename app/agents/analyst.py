@@ -6,10 +6,10 @@ from pathlib import Path
 
 from app.config import EXPORT_DIR
 from app.db import session, today
-from app.engines import router
+from app.tools import hub_router
 
 
-def weekly_report(db=None, export_path: Path | None = None) -> dict:
+def weekly_report(tool: str | None = None, db=None, export_path: Path | None = None) -> dict:
     with session(db) as con:
         m_row = con.execute(
             "SELECT COUNT(*) AS records, COALESCE(SUM(impressions),0) AS impressions, "
@@ -40,7 +40,7 @@ def weekly_report(db=None, export_path: Path | None = None) -> dict:
 
     system = "你是复盘分析 Agent，输出 JSON（diagnosis 字符串与 writeback_actions 数组）。"
     user = json.dumps({"summary": summary}, ensure_ascii=False)
-    res = router.run_step("report", system, user, context={"summary": summary}, db=db)
+    res = hub_router.run_step("report", system, user, context={"summary": summary}, preferred=tool, db=db)
 
     diagnosis = res.data.get("diagnosis", "")
     writeback_actions = res.data.get("writeback_actions", [])

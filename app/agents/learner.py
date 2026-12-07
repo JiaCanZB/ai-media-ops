@@ -1,4 +1,4 @@
-"""经验沉淀与进化 Agent（Muse）：只输出待人工批准的提案，绝不擅自修改正式规则。"""
+"""经验沉淀与进化 Agent：支持由中枢任意 AI 工具（GrokBot / Muse / Mock）驱动，产出待人工批准的提案。"""
 from __future__ import annotations
 
 import json
@@ -6,12 +6,12 @@ from pathlib import Path
 
 from app.config import EXPORT_DIR
 from app.db import now, session
-from app.engines import router
+from app.tools import hub_router
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "learner_v1.md"
 
 
-def learn(db=None, export_path: Path | None = None) -> dict:
+def learn(tool: str | None = None, db=None, export_path: Path | None = None) -> dict:
     with session(db) as con:
         contents_count = int(con.execute("SELECT COUNT(*) AS n FROM contents").fetchone()["n"] or 0)
         qc_rows = con.execute(
@@ -30,12 +30,12 @@ def learn(db=None, export_path: Path | None = None) -> dict:
 
     system = PROMPT_PATH.read_text(encoding="utf-8")
     user = json.dumps({"summary": summary}, ensure_ascii=False)
-    res = router.run_step(
+    res = hub_router.run_step(
         "learn",
         system,
         user,
         context={"summary": summary},
-        preferred="muse" if router.choose_engine_name("learn") != "mock" else None,
+        preferred=tool,
         db=db,
     )
 
@@ -60,7 +60,7 @@ def learn(db=None, export_path: Path | None = None) -> dict:
 
     target = Path(export_path) if export_path else (EXPORT_DIR / "proposals.md")
     target.parent.mkdir(parents=True, exist_ok=True)
-    lines = ["# Muse 规则与提示词迭代提案\n", "> 必须经人工批准（`python3 -m app.cli approve --id <ID>`）并核验后写入规则。\n"]
+    lines = ["# 规则与提示词迭代提案\n", "> 必须经人工批准（`python3 -m app.cli approve --id <ID>`）并核验后写入规则。\n"]
     for r in pending_rows:
         mark = "x" if r["status"] == "approved" else " "
         lines.append(f"- [{mark}] `#{r['id']}` [{r['scope']}] ({r['status']}) {r['proposal']}")

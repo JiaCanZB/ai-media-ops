@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 
 from app.db import now, session
-from app.engines import router
 from app.hub import gates
 from app.rules import load_rule
+from app.tools import hub_router
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "qc_v1.md"
 
@@ -28,7 +28,7 @@ def _deterministic_rule_check(script_md: str, brief: dict, platform_spec: dict, 
     return hits
 
 
-def check(content_id: str, db=None) -> dict:
+def check(content_id: str, tool: str | None = None, db=None) -> dict:
     with session(db) as con:
         crow = con.execute("SELECT * FROM contents WHERE id = ?", (content_id,)).fetchone()
         if not crow:
@@ -65,11 +65,12 @@ def check(content_id: str, db=None) -> dict:
         },
         ensure_ascii=False,
     )
-    res = router.run_step(
+    res = hub_router.run_step(
         "qc",
         system,
         user,
         context={"script_md": script_md, "rule_hits": rule_hits, "brief": brief},
+        preferred=tool,
         db=db,
     )
 

@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 
 from app.db import now, session
-from app.engines import router
 from app.rules import load_rule
+from app.tools import hub_router
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "scorer_v1.md"
 
@@ -19,7 +19,7 @@ def _clamp_score(val) -> float:
     return round(max(0.0, min(5.0, num)), 2)
 
 
-def score_topic(topic_id: str, db=None) -> dict:
+def score_topic(topic_id: str, tool: str | None = None, db=None) -> dict:
     with session(db) as con:
         row = con.execute("SELECT * FROM topics WHERE id = ?", (topic_id,)).fetchone()
         if not row:
@@ -44,7 +44,7 @@ def score_topic(topic_id: str, db=None) -> dict:
         },
         ensure_ascii=False,
     )
-    res = router.run_step(
+    res = hub_router.run_step(
         "score",
         system,
         user,
@@ -52,6 +52,7 @@ def score_topic(topic_id: str, db=None) -> dict:
             "topic": topic,
             "require_human_review": bans_cfg.get("require_human_review", []),
         },
+        preferred=tool,
         db=db,
     )
     scores_raw = res.data.get("scores", {})

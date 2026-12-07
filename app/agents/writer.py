@@ -5,14 +5,14 @@ import json
 from pathlib import Path
 
 from app.db import session
-from app.engines import router
 from app.rules import load_rule
+from app.tools import hub_router
 
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "writer_v1.md"
 PROMPT_VERSION = "writer_v1"
 
 
-def write_script(content_id: str, db=None) -> dict:
+def write_script(content_id: str, tool: str | None = None, db=None) -> dict:
     with session(db) as con:
         crow = con.execute("SELECT * FROM contents WHERE id = ?", (content_id,)).fetchone()
         if not crow:
@@ -37,11 +37,12 @@ def write_script(content_id: str, db=None) -> dict:
         },
         ensure_ascii=False,
     )
-    res = router.run_step(
+    res = hub_router.run_step(
         "write",
         system,
         user,
         context={"content_id": content_id, "platform": platform, "topic": topic, "brief": brief},
+        preferred=tool,
         db=db,
     )
     script_md = str(res.data.get("script_md", "")).strip()
