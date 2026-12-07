@@ -14,6 +14,7 @@ from app.hub import heal, health, tasks
 from app.hub import state as S
 from app.hub.runner import drain_queue
 from app.hub.scheduler import default_scheduler
+from app.tools import hub_router
 
 DEMO_DB = DATA_DIR / "demo.db"
 
@@ -67,23 +68,55 @@ def cmd_seed(args) -> None:
 
 
 def cmd_score(args) -> None:
-    _print("选题打分", scorer.score_topic(args.topic))
+    _print("选题打分", scorer.score_topic(args.topic, tool=args.tool))
 
 
 def cmd_write(args) -> None:
-    _print("脚本生成", writer.write_script(args.content))
+    _print("脚本生成", writer.write_script(args.content, tool=args.tool))
 
 
 def cmd_qc(args) -> None:
-    _print("质检与风险闸门", qc.check(args.content))
+    _print("质检与风险闸门", qc.check(args.content, tool=args.tool))
 
 
 def cmd_report(args) -> None:
-    _print("复盘报告", analyst.weekly_report())
+    _print("复盘报告", analyst.weekly_report(tool=args.tool))
 
 
 def cmd_learn(args) -> None:
-    _print("Muse 提案", learner.learn())
+    _print("规则迭代提案", learner.learn(tool=args.tool))
+
+
+def cmd_tools(args) -> None:
+    _print("中枢 AI 工具清单（GrokBot / Muse / Mock）", hub_router.tool_catalog())
+
+
+def cmd_compare(args) -> None:
+    step = args.step
+    if step == "score":
+        if not args.topic:
+            raise ValueError("compare --step score 需要传入 --topic")
+        res = {
+            "grokbot": scorer.score_topic(args.topic, tool="grokbot"),
+            "muse": scorer.score_topic(args.topic, tool="muse"),
+        }
+    elif step == "write":
+        if not args.content:
+            raise ValueError("compare --step write 需要传入 --content")
+        res = {
+            "grokbot": writer.write_script(args.content, tool="grokbot"),
+            "muse": writer.write_script(args.content, tool="muse"),
+        }
+    elif step == "qc":
+        if not args.content:
+            raise ValueError("compare --step qc 需要传入 --content")
+        res = {
+            "grokbot": qc.check(args.content, tool="grokbot"),
+            "muse": qc.check(args.content, tool="muse"),
+        }
+    else:
+        raise ValueError(f"暂不支持对照的环节：{step}")
+    _print(f"双工具对照赛马（{step}）", res)
 
 
 def cmd_approve(args) -> None:
@@ -150,7 +183,7 @@ def cmd_demo(args) -> None:
         )
     _print("2) 写入选题与内容", {"topic_id": topic_id, "content_id": content_id})
 
-    _print("3) 选题打分（Grok/Mock）", scorer.score_topic(topic_id, db=DEMO_DB))
+    _print("3) 选题打分（中枢工具路由）", scorer.score_topic(topic_id, db=DEMO_DB))
     written = writer.write_script(content_id, db=DEMO_DB)
     _print("4) 脚本生成", written)
     _print("5) 质检 + 风险闸门", qc.check(content_id, db=DEMO_DB))
@@ -166,7 +199,12 @@ def cmd_demo(args) -> None:
     _print("6) 指标录入", {"content_id": content_id, "impressions": 12000})
 
     _print("7) 复盘报告", analyst.weekly_report(db=DEMO_DB))
-    _print("8) Muse 提案（需人工批准）", learner.learn(db=DEMO_DB))
+    _print("8) 规则迭代提案（需人工批准）", learner.learn(db=DEMO_DB))
+    _print("8b) 双工具对照赛马（GrokBot vs Muse）", {
+        "grokbot": scorer.score_topic(topic_id, tool="grokbot", db=DEMO_DB)["engine"],
+        "muse": scorer.score_topic(topic_id, tool="muse", db=DEMO_DB)["engine"],
+        "catalog": hub_router.tool_catalog(db=DEMO_DB),
+    })
 
     for step in ("score", "write", "qc"):
         tasks.enqueue(step, topic_id=topic_id, content_id=content_id,
@@ -195,18 +233,34 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("score", help="选题打分")
     s.add_argument("--topic", required=True)
+    s.add_argument("--tool", default=None, help="指定中枢 AI 工具（grokbot | muse | mock）")
     s.set_defaults(fn=cmd_score)
 
     s = sub.add_parser("write", help="生成脚本")
     s.add_argument("--content", required=True)
+    s.add_argument("--tool", default=None, help="指定中枢 AI 工具（grokbot | muse | mock）")
     s.set_defaults(fn=cmd_write)
 
     s = sub.add_parser("qc", help="质检与风险闸门")
     s.add_argument("--content", required=True)
+    s.add_argument("--tool", default=None, help="指定中枢 AI 工具（grokbot | muse | mock）")
     s.set_defaults(fn=cmd_qc)
 
-    sub.add_parser("report", help="生成复盘报告").set_defaults(fn=cmd_report)
-    sub.add_parser("learn", help="Muse 经验沉淀（产出提案）").set_defaults(fn=cmd_learn)
+    s = sub.add_parser("report", help="生成复盘报告")
+    s.add_argument("--tool", default=None, help="指定中枢 AI 工具（grokbot | muse | mock）")
+    s.set_defaults(fn=cmd_report)
+
+    s = sub.add_parser("learn", help="经验沉淀（产出提案）")
+    s.add_argument("--tool", default=None, help="指定中枢 AI 工具（grokbot | muse | mock）")
+    s.set_defaults(fn=cmd_learn)
+
+    sub.add_parser("tools", help="查看中枢 AI 工具状态").set_defaults(fn=cmd_tools)
+
+    s = sub.add_parser("compare", help="GrokBot 与 Muse 双工具对照赛马")
+    s.add_argument("--step", required=True, choices=["score", "write", "qc"])
+    s.add_argument("--topic", default=None)
+    s.add_argument("--content", default=None)
+    s.set_defaults(fn=cmd_compare)
 
     s = sub.add_parser("approve", help="批准一条 Muse 提案")
     s.add_argument("--id", type=int, required=True)

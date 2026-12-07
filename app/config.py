@@ -25,9 +25,14 @@ def _load_dotenv(path: Path) -> None:
 _load_dotenv(ROOT / ".env")
 
 
-def _float(name: str, default: str) -> float:
+def _float(name: str, default: str, legacy_name: str | None = None) -> float:
+    raw = os.getenv(name)
+    if raw is None and legacy_name:
+        raw = os.getenv(legacy_name)
+    if raw is None:
+        raw = default
     try:
-        return float(os.getenv(name, default))
+        return float(raw)
     except ValueError:
         return float(default)
 
@@ -39,26 +44,35 @@ def _int(name: str, default: str) -> int:
         return int(default)
 
 
+def _str(name: str, default: str, legacy_name: str | None = None) -> str:
+    val = os.getenv(name)
+    if (val is None or val == "") and legacy_name:
+        val = os.getenv(legacy_name)
+    return val if val is not None else default
+
+
 @dataclass
 class Settings:
     # 存储
     db_path: Path = Path(os.getenv("OPS_DB", str(DATA_DIR / "ops.db")))
 
-    # 引擎
-    engine: str = os.getenv("OPS_ENGINE", "mock")
-    fallback_engine: str = os.getenv("OPS_FALLBACK_ENGINE", "mock")
+    # 中枢双 AI 工具（v0.0.2：grokbot 与 muse 为平级全栈工具；兼容旧变量 OPS_ENGINE）
+    tool: str = _str("OPS_TOOL", "mock", legacy_name="OPS_ENGINE")
+    fallback_tool: str = _str("OPS_FALLBACK_TOOL", "mock", legacy_name="OPS_FALLBACK_ENGINE")
 
-    # Grok（xAI，OpenAI 兼容接口；模型名与价格以官方文档为准）
-    grok_base_url: str = os.getenv("GROK_BASE_URL", "https://api.x.ai/v1")
-    grok_api_key: str = os.getenv("GROK_API_KEY", "")
-    grok_model: str = os.getenv("GROK_MODEL", "")
-    grok_price_in_per_1k: float = _float("GROK_PRICE_IN_PER_1K", "0")
-    grok_price_out_per_1k: float = _float("GROK_PRICE_OUT_PER_1K", "0")
+    # 工具 1：GrokBot（兼容旧变量 GROK_*）
+    grokbot_base_url: str = _str("GROKBOT_BASE_URL", "https://api.x.ai/v1", legacy_name="GROK_BASE_URL")
+    grokbot_api_key: str = _str("GROKBOT_API_KEY", "", legacy_name="GROK_API_KEY")
+    grokbot_model: str = _str("GROKBOT_MODEL", "", legacy_name="GROK_MODEL")
+    grokbot_price_in_per_1k: float = _float("GROKBOT_PRICE_IN_PER_1K", "0", legacy_name="GROK_PRICE_IN_PER_1K")
+    grokbot_price_out_per_1k: float = _float("GROKBOT_PRICE_OUT_PER_1K", "0", legacy_name="GROK_PRICE_OUT_PER_1K")
 
-    # Muse（留空 = 本地模式）
+    # 工具 2：Muse
     muse_base_url: str = os.getenv("MUSE_BASE_URL", "")
     muse_api_key: str = os.getenv("MUSE_API_KEY", "")
     muse_model: str = os.getenv("MUSE_MODEL", "")
+    muse_price_in_per_1k: float = _float("MUSE_PRICE_IN_PER_1K", "0")
+    muse_price_out_per_1k: float = _float("MUSE_PRICE_OUT_PER_1K", "0")
 
     # 告警
     notify_webhook: str = os.getenv("NOTIFY_WEBHOOK", "")
@@ -71,6 +85,27 @@ class Settings:
     circuit_cooldown_sec: int = _int("CIRCUIT_COOLDOWN_SEC", "300")
     retry_base_sec: int = _int("RETRY_BASE_SEC", "30")
     scheduler_interval_sec: int = _int("SCHEDULER_INTERVAL_SEC", "60")
+
+    # 向后兼容属性别名
+    @property
+    def engine(self) -> str:
+        return self.tool
+
+    @property
+    def fallback_engine(self) -> str:
+        return self.fallback_tool
+
+    @property
+    def grok_base_url(self) -> str:
+        return self.grokbot_base_url
+
+    @property
+    def grok_api_key(self) -> str:
+        return self.grokbot_api_key
+
+    @property
+    def grok_model(self) -> str:
+        return self.grokbot_model
 
 
 SETTINGS = Settings()
