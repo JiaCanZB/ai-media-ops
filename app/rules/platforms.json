@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "douyin": {
+    "format": "video",
+    "aspect_ratio": "9:16",
+    "target_seconds": [30, 60],
+    "max_title_chars": 30,
+    "max_script_chars": 600,
+    "ai_label_required": true
+  },
+  "xhs": {
+    "format": "image_text",
+    "aspect_ratio": "3:4",
+    "target_seconds": [20, 60],
+    "max_title_chars": 20,
+    "max_script_chars": 1000,
+    "ai_label_required": true
+  },
+  "channels": {
+    "format": "video",
+    "aspect_ratio": "9:16",
+    "target_seconds": [30, 90],
+    "max_title_chars": 30,
+    "max_script_chars": 700,
+    "ai_label_required": true
+  },
+  "kuaishou": {
+    "format": "video",
+    "aspect_ratio": "9:16",
+    "target_seconds": [25, 60],
+    "max_title_chars": 30,
+    "max_script_chars": 550,
+    "ai_label_required": true
+  }
+}

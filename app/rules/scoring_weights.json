@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "weights": {
+    "relevance": 0.30,
+    "heat": 0.25,
+    "differentiation": 0.20,
+    "executability": 0.15,
+    "timeliness": 0.10
+  },
+  "thresholds": {
+    "schedule": 4.0,
+    "hold": 3.2
+  }
+}
