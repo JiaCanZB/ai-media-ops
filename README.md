@@ -4,8 +4,8 @@
 
 AI 自媒体运营系统的**可运行中枢**。
 
-- **控制面中枢**（`app/hub/`）：负责确定性的调度、状态机、任务队列、健康检查、自愈、熔断、预算护栏、风险闸门与一键暂停恢复。
-- **中枢双 AI 工具**（`app/tools/`）：**GrokBot** 与 **Muse** 作为**两套平级的全栈 AI 工具**挂载在中枢核心位置上——**不是分工，各自均支持全流程各环节**，支持单选切换、互备降级与双工具对照赛马。
+- **控制面中枢**（`app/hub/`）：借鉴 DeepSeek Super-Agent 架构（Router-Worker、快慢路径分流、线程上下文直通、计算与状态分离、Watchdog 自动恢复），负责调度、状态机、任务队列、健康检查、自愈、熔断、预算护栏与风险闸门。
+- **中枢三套 AI 工具**（`app/tools/`）：**GrokBot**、**Muse** 与 **DeepSeek** 作为**三套平级的全栈 AI 工具**挂载在中枢核心位置上——**不是分工，各自均支持全流程各环节**，支持单选切换、互备降级与三工具对照赛马。
 
 ---
 
@@ -15,7 +15,8 @@ AI 自媒体运营系统的**可运行中枢**。
 cd ai-media-ops
 python3 -m app.cli init      # 建库
 python3 -m app.cli demo      # 离线端到端跑一遍全流程（Mock 兜底，无需任何密钥）
-python3 -m app.cli tools     # 查看中枢双工具（GrokBot / Muse / Mock）状态
+python3 -m app.cli tools     # 查看中枢三套工具（GrokBot / Muse / DeepSeek / Mock）状态
+python3 -m app.cli traces    # 查看 Super-Agent 执行追踪（含延迟与缓存命中）
 python3 -m app.cli health    # 看中枢健康报告
 python3 -m unittest discover -s tests -v
 ```
@@ -24,31 +25,32 @@ python3 -m unittest discover -s tests -v
 
 ---
 
-## 中枢架构（v0.0.2：控制面 + 双 AI 工具底座）
+## 中枢架构（v0.0.2：Super-Agent 控制面 + 三套平级 AI 工具底座）
 
 ```
                     ┌──────────────────────────────────────┐
-                    │       CLI / 调度器 (cli / scheduler)  │
+                    │   Router / 调度器 (cli / scheduler)   │
+                    │   快慢路径分流 · 线程直通 (note)      │
                     └──────────────────┬───────────────────┘
                                        ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
 │  中枢控制面 (app/hub/)                                                   │
-│  state（状态机）· tasks（幂等队列）· gates（风险闸门）                   │
-│  heal（熔断/预算）· health（健康巡检）· runner（消费分发）               │
+│  state（状态机）· tasks（幂等队列+线程直通）· gates（风险闸门）          │
+│  heal（熔断/预算）· health（Watchdog僵死恢复）· runner（Worker隔离分发） │
 └──────────────────────────────────────┬───────────────────────────────────┘
                                        ▼
 ┌──────────────────────────────────────────────────────────────────────────┐
-│  中枢双 AI 工具路由 (app/tools/hub_router.py)                            │
-│  支持：主工具切换 (--tool) / 熔断互备降级 / 双工具对照赛马 (compare)     │
+│  中枢三工具路由 (app/tools/hub_router.py + traces 执行追踪)              │
+│  支持：主工具切换 (--tool) / 熔断互备降级 / 多工具对照赛马 (compare)     │
 │                                                                          │
-│   ┌──────────────────────┐   平级全栈    ┌──────────────────────┐        │
-│   │  GrokBot (grokbot.py)│ ◄══════════► │   Muse (muse.py)     │        │
-│   │  全流程各环节全覆盖   │   互备/赛马   │   全流程各环节全覆盖  │        │
-│   └──────────────────────┘              └──────────────────────┘        │
-│                    └─────────► Mock (mock.py) ◄─────────┘                │
+│   ┌──────────────┐   平级全栈   ┌──────────────┐   平级全栈   ┌──────────────┐
+│   │   GrokBot    │ ◄═════════► │     Muse     │ ◄═════════► │   DeepSeek   │
+│   │ (grokbot.py) │   互备/赛马  │  (muse.py)   │   互备/赛马  │(deepseek.py) │
+│   └──────────────┘             └──────────────┘             └──────────────┘
+│                   └────────────────► Mock (mock.py) ◄────────────────┘   │
 └──────────────────────────────────────┬───────────────────────────────────┘
                                        ▼
-        业务环节 Agents (app/agents/)：scorer · writer · qc · analyst · learner
+        业务环节 Workers (app/agents/)：scorer · writer · qc · analyst · learner
 ```
 
 ### 控制面模块
@@ -63,26 +65,27 @@ python3 -m unittest discover -s tests -v
 | 执行器 | `app/hub/runner.py` | 队列领取、环节分发与失败重试推进 |
 | 调度 | `app/hub/scheduler.py` | 定时任务、全局暂停、异常捕获与告警 |
 
-### 中枢两套 AI 工具（非分工，平级全能）
+### 中枢三套 AI 工具（非分工，平级全能）
 
 | 工具 | 文件 | 定位与能力 |
 |---|---|---|
 | **GrokBot** | `app/tools/grokbot.py` | 第一套中枢全栈 AI 工具：覆盖 `score` / `write` / `qc` / `report` / `learn` 全部环节 |
 | **Muse** | `app/tools/muse.py` | 第二套中枢全栈 AI 工具：与 GrokBot 平级，同样覆盖 `score` / `write` / `qc` / `report` / `learn` 全部环节 |
+| **DeepSeek** | `app/tools/deepseek.py` | 第三套中枢全栈 AI 工具：与 GrokBot/Muse 平级，支持前缀缓存统计（`cache_hit_tokens`）与可选 Thinking 推理模式 |
 | Mock | `app/tools/mock.py` | 离线确定性工具：保证无密钥也能完整跑通与最终兜底 |
-| 工具路由 | `app/tools/hub_router.py` | 负责单选切换、预算/熔断时平级互备降级、以及 `compare` 双工具对照赛马 |
+| 工具路由 | `app/tools/hub_router.py` | 负责单选切换、预算/熔断时平级互备降级、`compare` 多工具赛马及 `traces` 全链路追踪 |
 
-> 注：所有规则与提示词迭代（`learn` 环节）无论由 GrokBot 还是 Muse 产出，都永远只是**提案**，必须人工批准后才写入正式规则（`learnings` 表 + `data/exports/proposals.md`）。原 `app/engines/` 目录保留为向后兼容转发层。
+> 注：所有规则与提示词迭代（`learn` 环节）无论由 GrokBot、Muse 还是 DeepSeek 产出，都永远只是**提案**，必须人工批准后才写入正式规则（`learnings` 表 + `data/exports/proposals.md`）。原 `app/engines/` 目录保留为向后兼容转发层。
 
 ---
 
-## 接入真实工具（GrokBot & Muse）
+## 接入真实工具（GrokBot / Muse / DeepSeek）
 
-复制 `.env.example` 为 `.env` 后按需填写一套或两套工具：
+复制 `.env.example` 为 `.env` 后按需填写一套或多套工具：
 
 ```bash
-OPS_TOOL=grokbot           # mock | grokbot | muse（主驱动工具）
-OPS_FALLBACK_TOOL=muse     # 主工具超预算或熔断时自动切到的备用工具
+OPS_TOOL=deepseek          # mock | grokbot | muse | deepseek（主驱动工具）
+OPS_FALLBACK_TOOL=grokbot  # 主工具超预算或熔断时自动切到的备用工具
 
 # 工具 1：GrokBot
 GROKBOT_BASE_URL=https://api.x.ai/v1
@@ -98,8 +101,14 @@ MUSE_MODEL=
 MUSE_PRICE_IN_PER_1K=0
 MUSE_PRICE_OUT_PER_1K=0
 
-NOTIFY_WEBHOOK=            # 飞书/企业微信机器人
-DAILY_BUDGET_CNY=20
+# 工具 3：DeepSeek（支持自动前缀缓存与推理模式）
+DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
+DEEPSEEK_API_KEY=
+DEEPSEEK_MODEL=
+DEEPSEEK_PRICE_IN_PER_1K=0
+DEEPSEEK_PRICE_CACHE_HIT_PER_1K=0
+DEEPSEEK_PRICE_OUT_PER_1K=0
+DEEPSEEK_THINKING=0
 ```
 
 ---
@@ -109,13 +118,13 @@ DAILY_BUDGET_CNY=20
 ```bash
 python3 -m app.cli init                                  # 初始化数据库
 python3 -m app.cli demo                                  # 离线端到端演示
-python3 -m app.cli tools                                 # 查看 GrokBot / Muse / Mock 状态
-python3 -m app.cli score   --topic T-xxx [--tool muse]   # 选题打分（可指定工具）
-python3 -m app.cli write   --content C-xxx [--tool ...]  # 生成脚本
-python3 -m app.cli qc      --content C-xxx [--tool ...]  # 质检 + 风险闸门
-python3 -m app.cli report  [--tool ...]                  # 生成周复盘报告
-python3 -m app.cli learn   [--tool ...]                  # 经验沉淀（产出提案）
-python3 -m app.cli compare --step write --content C-xxx  # GrokBot vs Muse 双工具对照赛马
+python3 -m app.cli tools                                 # 查看 GrokBot / Muse / DeepSeek 状态
+python3 -m app.cli traces                                # 查看 Super-Agent 执行追踪
+python3 -m app.cli note    --task TK-xxx --text "..."    # 线程直通：向活跃任务注入补充指令
+python3 -m app.cli score   --topic T-xxx [--tool deepseek]
+python3 -m app.cli write   --content C-xxx [--tool ...]
+python3 -m app.cli qc      --content C-xxx [--tool ...]
+python3 -m app.cli compare --step write --content C-xxx  # GrokBot / Muse / DeepSeek 对照赛马
 python3 -m app.cli health                                # 健康报告
 python3 -m app.cli pause / resume                        # 一键暂停 / 恢复
 python3 -m app.cli run                                   # 启动调度循环（Ctrl+C 退出）
@@ -140,7 +149,7 @@ ai-media-ops/
 ├── app/
 │   ├── config.py  db.py  notify.py  cli.py
 │   ├── hub/       state.py tasks.py heal.py health.py gates.py runner.py scheduler.py
-│   ├── tools/     base.py mock.py grokbot.py muse.py hub_router.py
+│   ├── tools/     base.py mock.py grokbot.py muse.py deepseek.py hub_router.py
 │   ├── engines/   （向后兼容转发至 app/tools/）
 │   ├── agents/    scorer.py writer.py qc.py analyst.py learner.py
 │   ├── prompts/   writer_v1.md scorer_v1.md qc_v1.md learner_v1.md
