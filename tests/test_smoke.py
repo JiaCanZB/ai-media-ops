@@ -12,6 +12,10 @@ from app.config import SETTINGS
 from app.engines import router
 from app.hub import gates, heal, health, runner, scheduler, tasks
 from app.hub import state as S
+from app.tools import base as tool_base
+from app.tools import hub_router
+from app.tools.grokbot import GrokBotTool
+from app.tools.muse import MuseTool
 
 
 class HubAndPipelineTests(unittest.TestCase):
@@ -140,3 +144,35 @@ class HubAndPipelineTests(unittest.TestCase):
             cli.main(["demo"])
         finally:
             cli.DEMO_DB = orig_demo_db
+
+    def test_peer_hub_tools_grokbot_and_muse_cover_all_steps(self) -> None:
+        self.assertEqual(GrokBotTool.supported_steps, tool_base.SUPPORTED_STEPS)
+        self.assertEqual(MuseTool.supported_steps, tool_base.SUPPORTED_STEPS)
+        self.assertEqual(hub_router.normalize_tool_name("gorkbot"), "grokbot")
+        self.assertEqual(hub_router.normalize_tool_name("grok"), "grokbot")
+        self.assertEqual(hub_router.normalize_tool_name("muse"), "muse")
+
+        catalog = {item["name"]: item for item in hub_router.tool_catalog(db=self.db_path)}
+        self.assertEqual(set(catalog), {"grokbot", "muse", "mock"})
+        self.assertEqual(set(catalog["grokbot"]["supported_steps"]), set(tool_base.SUPPORTED_STEPS))
+        self.assertEqual(set(catalog["muse"]["supported_steps"]), set(tool_base.SUPPORTED_STEPS))
+
+    def test_dual_tool_compare_and_failover(self) -> None:
+        self._seed_pair("T-cmp", "C-cmp", title="双工具对照赛马选题")
+        cmp = hub_router.compare_tools(
+            "score",
+            "sys",
+            "usr",
+            context={"topic": {"title": "双工具对照赛马选题", "pillar": "方法论"}},
+            db=self.db_path,
+        )
+        self.assertEqual(set(cmp["results"]), {"grokbot", "muse"})
+        self.assertIn("score_total", scorer.score_topic("T-cmp", tool="grokbot", db=self.db_path))
+        self.assertIn("score_total", scorer.score_topic("T-cmp", tool="muse", db=self.db_path))
+
+        # 确认 learner 同样可由任意中枢工具驱动（不再强制写死给 muse）
+        l_grok = learner.learn(tool="grokbot", db=self.db_path, export_path=self.root / "p1.md")
+        l_muse = learner.learn(tool="muse", db=self.db_path, export_path=self.root / "p2.md")
+        self.assertTrue(l_grok["proposals"])
+        self.assertTrue(l_muse["proposals"])
+
