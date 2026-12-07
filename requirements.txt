@@ -1,0 +1,3 @@
+# 核心功能零依赖：仅用标准库即可跑通 init / demo / health / tests。
+# 只有在接入真实引擎与 Webhook 时才需要下面这个包。
+httpx>=0.27
