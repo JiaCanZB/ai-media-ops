@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from app.config import SETTINGS
 from app.db import get_state, now, session
 from app.hub import state as S
+from app.notify import notify
 
 
 def make_key(*parts: str) -> str:
@@ -109,3 +110,57 @@ def dead_letters(db=None) -> list[dict]:
             "SELECT * FROM tasks WHERE state = ? ORDER BY updated_at DESC LIMIT 50", (S.DEAD_LETTER,)
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def append_thread_note(
+    note: str,
+    task_id: str = "",
+    content_id: str = "",
+    author: str = "owner",
+    db=None,
+) -> int:
+    """Super-Agent 线程直通：中途补充的人工指令直接挂接到任务/内容上下文。"""
+    with session(db) as con:
+        cur = con.execute(
+            "INSERT INTO thread_notes(task_id, content_id, author, note, created_at) VALUES(?,?,?,?,?)",
+            (task_id, content_id, author, note, now()),
+        )
+        return int(cur.lastrowid)
+
+
+def list_thread_notes(task_id: str = "", content_id: str = "", db=None) -> list[dict]:
+    clauses = []
+    params: list[str] = []
+    if task_id:
+        clauses.append("task_id = ?")
+        params.append(task_id)
+    if content_id:
+        clauses.append("content_id = ?")
+        params.append(content_id)
+    if not clauses:
+        return []
+    where = " OR ".join(clauses)
+    with session(db) as con:
+        rows = con.execute(
+            f"SELECT * FROM thread_notes WHERE {where} ORDER BY id ASC",
+            tuple(params),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def recover_stalled(timeout_sec: int | None = None, db=None) -> list[str]:
+    """Super-Agent Watchdog：巡检超时卡死的 running 任务并自动转入退避重试或死信。"""
+    limit_sec = SETTINGS.task_timeout_sec if timeout_sec is None else timeout_sec
+    cutoff = (datetime.now(timezone.utc) - timedelta(seconds=limit_sec)).strftime("%Y-%m-%d %H:%M:%S")
+    with session(db) as con:
+        rows = con.execute(
+            "SELECT id FROM tasks WHERE state = ? AND updated_at <= ?",
+            (S.RUNNING, cutoff),
+        ).fetchall()
+    recovered: list[str] = []
+    for row in rows:
+        tid = row["id"]
+        next_state = retry_or_dead(tid, f"watchdog: running 超过 {limit_sec}s 自动恢复", db=db)
+        recovered.append(tid)
+        notify(f"Watchdog 恢复僵死任务 {tid} -> {next_state}", level="warn")
+    return recovered

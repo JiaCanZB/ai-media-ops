@@ -1,23 +1,30 @@
-"""任务执行器：从队列领取任务并分发给对应 Agent，处理状态流转与异常保护。"""
+"""Router-Worker 任务执行器：支持快慢路径分流、线程直通与 Trace 透传。"""
 from __future__ import annotations
 
 from app.agents import analyst, learner, qc, scorer, writer
 from app.hub import heal, health, tasks
 from app.hub import state as S
 
+FAST_PATH_STEPS = frozenset({"health_check", "gate_check"})
+
+
+def classify_path(step: str) -> str:
+    return "fast" if step in FAST_PATH_STEPS else "slow"
+
 
 def dispatch_task(task: dict, db=None) -> dict:
     step = task["step"]
+    task_id = task["id"]
     if step == "score":
-        return scorer.score_topic(task["topic_id"], db=db)
+        return scorer.score_topic(task["topic_id"], task_id=task_id, db=db)
     if step == "write":
-        return writer.write_script(task["content_id"], db=db)
+        return writer.write_script(task["content_id"], task_id=task_id, db=db)
     if step == "qc":
-        return qc.check(task["content_id"], db=db)
+        return qc.check(task["content_id"], task_id=task_id, db=db)
     if step in {"report", "analyze"}:
-        return analyst.weekly_report(db=db)
+        return analyst.weekly_report(task_id=task_id, db=db)
     if step == "learn":
-        return learner.learn(db=db)
+        return learner.learn(task_id=task_id, db=db)
     raise ValueError(f"未知任务环节：{step}")
 
 

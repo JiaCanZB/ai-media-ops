@@ -61,7 +61,8 @@ def report(db=None) -> dict:
 
 
 def guard(db=None) -> list[str]:
-    """自动保护：指标异常时暂停系统，等待人工确认。返回触发原因。"""
+    """自动保护与 Watchdog 巡检：先恢复僵死任务，指标异常时暂停系统，等待人工确认。"""
+    tasks.recover_stalled(db=db)
     reasons = []
     if failure_rate(db) > SETTINGS.failure_rate_threshold:
         reasons.append("failure_rate")
