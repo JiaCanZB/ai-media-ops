@@ -14,6 +14,7 @@ from app.hub import gates, heal, health, runner, scheduler, tasks
 from app.hub import state as S
 from app.tools import base as tool_base
 from app.tools import hub_router
+from app.tools.deepseek import DeepSeekTool
 from app.tools.grokbot import GrokBotTool
 from app.tools.muse import MuseTool
 
@@ -145,34 +146,62 @@ class HubAndPipelineTests(unittest.TestCase):
         finally:
             cli.DEMO_DB = orig_demo_db
 
-    def test_peer_hub_tools_grokbot_and_muse_cover_all_steps(self) -> None:
+    def test_peer_hub_tools_grokbot_muse_and_deepseek_cover_all_steps(self) -> None:
         self.assertEqual(GrokBotTool.supported_steps, tool_base.SUPPORTED_STEPS)
         self.assertEqual(MuseTool.supported_steps, tool_base.SUPPORTED_STEPS)
+        self.assertEqual(DeepSeekTool.supported_steps, tool_base.SUPPORTED_STEPS)
         self.assertEqual(hub_router.normalize_tool_name("gorkbot"), "grokbot")
         self.assertEqual(hub_router.normalize_tool_name("grok"), "grokbot")
         self.assertEqual(hub_router.normalize_tool_name("muse"), "muse")
+        self.assertEqual(hub_router.normalize_tool_name("ds"), "deepseek")
+        self.assertEqual(hub_router.normalize_tool_name("deepseek"), "deepseek")
 
         catalog = {item["name"]: item for item in hub_router.tool_catalog(db=self.db_path)}
-        self.assertEqual(set(catalog), {"grokbot", "muse", "mock"})
-        self.assertEqual(set(catalog["grokbot"]["supported_steps"]), set(tool_base.SUPPORTED_STEPS))
-        self.assertEqual(set(catalog["muse"]["supported_steps"]), set(tool_base.SUPPORTED_STEPS))
+        self.assertEqual(set(catalog), {"grokbot", "muse", "deepseek", "mock"})
+        for name in ("grokbot", "muse", "deepseek"):
+            self.assertEqual(set(catalog[name]["supported_steps"]), set(tool_base.SUPPORTED_STEPS))
 
-    def test_dual_tool_compare_and_failover(self) -> None:
-        self._seed_pair("T-cmp", "C-cmp", title="双工具对照赛马选题")
+    def test_three_way_tool_compare_traces_and_reasoning_turn(self) -> None:
+        self._seed_pair("T-cmp", "C-cmp", title="三工具对照赛马选题")
         cmp = hub_router.compare_tools(
             "score",
             "sys",
             "usr",
-            context={"topic": {"title": "双工具对照赛马选题", "pillar": "方法论"}},
+            context={"topic": {"title": "三工具对照赛马选题", "pillar": "方法论"}},
             db=self.db_path,
         )
-        self.assertEqual(set(cmp["results"]), {"grokbot", "muse"})
-        self.assertIn("score_total", scorer.score_topic("T-cmp", tool="grokbot", db=self.db_path))
-        self.assertIn("score_total", scorer.score_topic("T-cmp", tool="muse", db=self.db_path))
+        self.assertEqual(set(cmp["results"]), {"grokbot", "muse", "deepseek"})
+        self.assertGreaterEqual(len(hub_router.recent_traces(limit=10, db=self.db_path)), 3)
 
-        # 确认 learner 同样可由任意中枢工具驱动（不再强制写死给 muse）
-        l_grok = learner.learn(tool="grokbot", db=self.db_path, export_path=self.root / "p1.md")
-        l_muse = learner.learn(tool="muse", db=self.db_path, export_path=self.root / "p2.md")
-        self.assertTrue(l_grok["proposals"])
-        self.assertTrue(l_muse["proposals"])
+        # 验证任意工具均可驱动全环节（含 learn）
+        for tool_name in ("grokbot", "muse", "deepseek"):
+            res = learner.learn(tool=tool_name, db=self.db_path, export_path=self.root / f"p_{tool_name}.md")
+            self.assertTrue(res["proposals"])
+
+        # 验证 DeepSeek 多轮工具调用保留 reasoning_content 规范
+        msgs = tool_base.append_reasoning_turn(
+            [{"role": "user", "content": "hi"}],
+            {"role": "assistant", "content": "", "reasoning_content": "step-1", "tool_calls": [{"id": "1"}]},
+        )
+        self.assertEqual(msgs[-1]["reasoning_content"], "step-1")
+
+    def test_super_agent_thread_pass_through_and_watchdog_recovery(self) -> None:
+        self._seed_pair("T-wd", "C-wd", title="Watchdog 与线程直通测试")
+        tid = tasks.enqueue("write", topic_id="T-wd", content_id="C-wd", key_parts=("wd",), db=self.db_path)
+        tasks.append_thread_note("务必加上 3 秒悬念钩子", task_id=tid, content_id="C-wd", db=self.db_path)
+        notes = tasks.list_thread_notes(task_id=tid, db=self.db_path)
+        self.assertEqual(len(notes), 1)
+        self.assertIn("悬念钩子", notes[0]["note"])
+
+        # 模拟 running 任务超时僵死，验证 Watchdog 自动恢复回 queued
+        claimed = tasks.claim(limit=1, db=self.db_path)
+        self.assertEqual(len(claimed), 1)
+        with db.session(self.db_path) as con:
+            con.execute("UPDATE tasks SET updated_at = '2020-01-01 00:00:00' WHERE id = ?", (tid,))
+        recovered = tasks.recover_stalled(timeout_sec=60, db=self.db_path)
+        self.assertEqual(recovered, [tid])
+        with db.session(self.db_path) as con:
+            row = con.execute("SELECT state, attempt FROM tasks WHERE id = ?", (tid,)).fetchone()
+        self.assertEqual(row["state"], S.QUEUED)
+        self.assertEqual(row["attempt"], 1)
 
