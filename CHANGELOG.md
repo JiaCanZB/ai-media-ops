@@ -2,24 +2,28 @@
 
 All notable changes to `ai-media-ops` will be documented in this file.
 
+## [0.0.3] - 2026-12-07
+
+### Added & Changed
+- **DeepSeek 加入中枢平级三工具矩阵**：
+  - 新增 `app/tools/deepseek.py`（`DeepSeekTool`）与 `app/engines/deepseek.py` 兼容层，与 `GrokBot`、`Muse` 平级挂载在中枢核心位置，各自完整覆盖 `score`、`write`、`qc`、`report`、`analyze`、`learn` 全流程环节。
+  - `app/config.py` 与 `.env.example` 新增 `DEEPSEEK_*`、`DEEPSEEK_THINKING` 与 `TASK_TIMEOUT_SEC` 配置；`app/cli.py` 支持 `--tool deepseek` 及三工具 `compare` 对照赛马。
+- **融入 DeepSeek Super-Agent 设计架构**：
+  - 新增 `traces` 表与 `hub_router` 全链路执行追踪（含 `path_type` 快慢路径、`latency_ms`、`cache_hit_tokens` 前缀缓存命中统计与推理链回传辅助函数 `append_reasoning_turn`），新增 `cli traces`。
+  - 新增 `thread_notes` 表与 `tasks.append_thread_note` / `cli note` 线程上下文直通能力，人工补充指令自动注入 Worker 上下文。
+  - 新增 `tasks.recover_stalled` Watchdog 巡检，集成于 `health.guard()` 自动恢复超时卡死的 `running` 任务。
+  - 新增三工具平级路由、Super-Agent Watchdog 与线程直通单元测试。
+
 ## [0.0.2] - 2026-12-07
 
 ### Changed
-- **中枢三 AI 工具平级架构（核心升级）**：
-  - 废除旧版「Grok 管生成、Muse 管进化」的分工模式，将 **GrokBot**、**Muse** 与 **DeepSeek** 定位为平级挂载在中枢核心位置上的**三套全栈 AI 工具**。
-  - 新增 `app/tools/`（`base.py`、`grokbot.py`、`muse.py`、`deepseek.py`、`mock.py`、`hub_router.py`），三套工具均完整覆盖 `score`、`write`、`qc`、`report`、`learn` 全流程环节。
-  - 原 `app/engines/` 保留为向后兼容转发层；`app/agents/`（含 `learner.py`）取消对单一工具的写死绑定，统一接受 `--tool` 指定或中枢路由。
-- **融入 DeepSeek Super-Agent 设计框架**：
-  - 新增 `traces` 表与 `hub_router` 全链路执行追踪（含 `path_type` 快慢路径、`latency_ms`、`cache_hit_tokens` 前缀缓存命中与推理链回传辅助函数 `append_reasoning_turn`）。
-  - 新增 `thread_notes` 表与 `tasks.append_thread_note` / `cli note` 线程上下文直通能力，人工补充指令自动注入 Worker 上下文。
-  - 新增 `tasks.recover_stalled` Watchdog 巡检，集成于 `health.guard()` 自动恢复超时卡死的 `running` 任务。
-- **配置与 CLI 升级**：
-  - `app/config.py` 与 `.env.example` 升级为 `OPS_TOOL` / `OPS_FALLBACK_TOOL` 与 `GROKBOT_*` / `MUSE_*` / `DEEPSEEK_*`（向下兼容旧 `OPS_ENGINE` 与 `GROK_*` 环境变量）。
-  - `app/cli.py` 为各业务命令增加 `--tool` 开关，并新增 `tools`、`traces`、`note` 与三工具 `compare` 对照赛马命令。
+- **中枢双 AI 工具重定位**：
+  - 废除旧版「Grok 管生成、Muse 管进化」的分工模式，将 **GrokBot** 与 **Muse** 定位为平级挂载在中枢核心位置上的两套全栈 AI 工具。
+  - 新增 `app/tools/`（`base.py`、`grokbot.py`、`muse.py`、`mock.py`、`hub_router.py`），原 `app/engines/` 保留为向后兼容转发层；取消 `learner.py` 等 Agent 对单一工具的绑定。
+  - 配置升级为 `OPS_TOOL` / `OPS_FALLBACK_TOOL` 与 `GROKBOT_*` / `MUSE_*`，CLI 新增 `--tool`、`tools` 与 `compare`。
 
 ### Added
 - `VERSION`（`0.0.2`）与 `CHANGELOG.md`。
-- 双工具路由链互备降级与双工具对照赛马单元测试。
 
 ## [0.0.1] - 2026-12-07
 

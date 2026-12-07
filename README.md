@@ -1,6 +1,6 @@
-# ai-media-ops（v0.0.2）
+# ai-media-ops（v0.0.3）
 
-> 当前版本：`v0.0.2` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
+> 当前版本：`v0.0.3` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
 
 AI 自媒体运营系统的**可运行中枢**。
 
@@ -25,7 +25,7 @@ python3 -m unittest discover -s tests -v
 
 ---
 
-## 中枢架构（v0.0.2：Super-Agent 控制面 + 三套平级 AI 工具底座）
+## 中枢架构（v0.0.3：Super-Agent 控制面 + 三套平级 AI 工具底座）
 
 ```
                     ┌──────────────────────────────────────┐
