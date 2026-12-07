@@ -26,6 +26,7 @@ def write_script(content_id: str, tool: str | None = None, task_id: str = "", db
     platform = content.get("platform") or "douyin"
     platforms_cfg = load_rule("platforms", db=db)
     platform_spec = platforms_cfg.get(platform, {})
+    fmt = content.get("format") or platform_spec.get("format") or "video"
 
     thread_notes = [n["note"] for n in tasks.list_thread_notes(task_id=task_id, content_id=content_id, db=db)]
     system = PROMPT_PATH.read_text(encoding="utf-8")
@@ -33,6 +34,7 @@ def write_script(content_id: str, tool: str | None = None, task_id: str = "", db
         {
             "content_id": content_id,
             "platform": platform,
+            "format": fmt,
             "platform_spec": platform_spec,
             "topic": {"title": topic.get("title", ""), "claim": topic.get("claim", "")},
             "brief": brief,
@@ -44,7 +46,15 @@ def write_script(content_id: str, tool: str | None = None, task_id: str = "", db
         "write",
         system,
         user,
-        context={"content_id": content_id, "platform": platform, "topic": topic, "brief": brief, "thread_notes": thread_notes},
+        context={
+            "content_id": content_id,
+            "platform": platform,
+            "format": fmt,
+            "platform_spec": platform_spec,
+            "topic": topic,
+            "brief": brief,
+            "thread_notes": thread_notes,
+        },
         preferred=tool,
         task_id=task_id,
         db=db,
