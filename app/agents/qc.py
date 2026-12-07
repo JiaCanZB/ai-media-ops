@@ -1,0 +1,114 @@
+"""质检合规 Agent：规则硬校验 + 模型语义检查 + 风险闸门裁决。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from app.db import now, session
+from app.engines import router
+from app.hub import gates
+from app.rules import load_rule
+
+PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "qc_v1.md"
+
+
+def _deterministic_rule_check(script_md: str, brief: dict, platform_spec: dict, bans_cfg: dict) -> list[str]:
+    hits = []
+    for word in bans_cfg.get("hard_block", []):
+        if word and word in script_md:
+            hits.append(f"命中硬拦截词：{word}")
+    for excluded in brief.get("must_exclude", []):
+        if excluded and excluded in script_md:
+            hits.append(f"命中 Brief 禁含项：{excluded}")
+    max_chars = platform_spec.get("max_script_chars")
+    if max_chars and len(script_md) > int(max_chars):
+        hits.append(f"正文字数 {len(script_md)} 超过平台上限 {max_chars}")
+    if not script_md.strip():
+        hits.append("脚本正文为空")
+    return hits
+
+
+def check(content_id: str, db=None) -> dict:
+    with session(db) as con:
+        crow = con.execute("SELECT * FROM contents WHERE id = ?", (content_id,)).fetchone()
+        if not crow:
+            raise ValueError(f"内容不存在：{content_id}")
+        content = dict(crow)
+        trow = con.execute("SELECT * FROM topics WHERE id = ?", (content["topic_id"],)).fetchone()
+        topic = dict(trow) if trow else {}
+
+    brief = json.loads(content["brief_json"]) if content.get("brief_json") else {}
+    script_md = content.get("script_md") or ""
+    platform = content.get("platform") or "douyin"
+
+    bans_cfg = load_rule("bans", db=db)
+    platforms_cfg = load_rule("platforms", db=db)
+    platform_spec = platforms_cfg.get(platform, {})
+
+    rule_hits = _deterministic_rule_check(script_md, brief, platform_spec, bans_cfg)
+    risk_level = str(topic.get("risk_level") or "low").lower()
+    for term in bans_cfg.get("require_human_review", []):
+        for token in str(term).split("/"):
+            t = token.strip()
+            if t and t in script_md:
+                risk_level = "high"
+
+    system = PROMPT_PATH.read_text(encoding="utf-8")
+    user = json.dumps(
+        {
+            "content_id": content_id,
+            "platform": platform,
+            "risk_level": risk_level,
+            "rule_hits": rule_hits,
+            "brief": brief,
+            "script_md": script_md,
+        },
+        ensure_ascii=False,
+    )
+    res = router.run_step(
+        "qc",
+        system,
+        user,
+        context={"script_md": script_md, "rule_hits": rule_hits, "brief": brief},
+        db=db,
+    )
+
+    ai_passed = bool(res.data.get("passed", False))
+    passed = ai_passed and (len(rule_hits) == 0)
+    issues = list(dict.fromkeys([*rule_hits, *res.data.get("issues", [])]))
+
+    gate = gates.evaluate(risk_level=risk_level, qc_passed=passed, seed_key=content_id)
+    qc_report = {
+        "passed": passed,
+        "risk_level": risk_level,
+        "ai_taste_score": res.data.get("ai_taste_score", 0),
+        "issues": issues,
+        "suggestions": res.data.get("suggestions", []),
+        "gate": gate,
+    }
+    content_status = "approved" if not gate["require_human"] else "in_review"
+
+    with session(db) as con:
+        con.execute(
+            "UPDATE contents SET qc_report_json=?, qc_by=?, qc_at=?, gate_decision=?, status=? WHERE id=?",
+            (
+                json.dumps(qc_report, ensure_ascii=False),
+                res.engine,
+                now(),
+                gate["decision"],
+                content_status,
+                content_id,
+            ),
+        )
+
+    return {
+        "content_id": content_id,
+        "passed": passed,
+        "risk_level": risk_level,
+        "issues": issues,
+        "gate": gate,
+        "status": content_status,
+        "engine": res.engine,
+        "tokens": res.total_tokens,
+        "cost_cny": res.cost_cny,
+    }

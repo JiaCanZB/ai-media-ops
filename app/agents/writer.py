@@ -1,0 +1,66 @@
+"""脚本创作 Agent：读取 Brief 与平台规格，生成结构化脚本初稿。"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from app.db import session
+from app.engines import router
+from app.rules import load_rule
+
+PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "writer_v1.md"
+PROMPT_VERSION = "writer_v1"
+
+
+def write_script(content_id: str, db=None) -> dict:
+    with session(db) as con:
+        crow = con.execute("SELECT * FROM contents WHERE id = ?", (content_id,)).fetchone()
+        if not crow:
+            raise ValueError(f"内容不存在：{content_id}")
+        content = dict(crow)
+        trow = con.execute("SELECT * FROM topics WHERE id = ?", (content["topic_id"],)).fetchone()
+        topic = dict(trow) if trow else {}
+
+    brief = json.loads(content["brief_json"]) if content.get("brief_json") else {}
+    platform = content.get("platform") or "douyin"
+    platforms_cfg = load_rule("platforms", db=db)
+    platform_spec = platforms_cfg.get(platform, {})
+
+    system = PROMPT_PATH.read_text(encoding="utf-8")
+    user = json.dumps(
+        {
+            "content_id": content_id,
+            "platform": platform,
+            "platform_spec": platform_spec,
+            "topic": {"title": topic.get("title", ""), "claim": topic.get("claim", "")},
+            "brief": brief,
+        },
+        ensure_ascii=False,
+    )
+    res = router.run_step(
+        "write",
+        system,
+        user,
+        context={"content_id": content_id, "platform": platform, "topic": topic, "brief": brief},
+        db=db,
+    )
+    script_md = str(res.data.get("script_md", "")).strip()
+
+    with session(db) as con:
+        con.execute(
+            "UPDATE contents SET script_md = ?, prompt_version = ?, status = 'in_review' WHERE id = ?",
+            (script_md, PROMPT_VERSION, content_id),
+        )
+
+    return {
+        "content_id": content_id,
+        "platform": platform,
+        "prompt_version": PROMPT_VERSION,
+        "title_a": res.data.get("title_a", ""),
+        "title_b": res.data.get("title_b", ""),
+        "cover_text": res.data.get("cover_text", ""),
+        "script_chars": len(script_md),
+        "engine": res.engine,
+        "tokens": res.total_tokens,
+        "cost_cny": res.cost_cny,
+    }
