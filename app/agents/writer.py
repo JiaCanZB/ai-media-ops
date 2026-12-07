@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from app.db import session
+from app.hub import tasks
 from app.rules import load_rule
 from app.tools import hub_router
 
@@ -12,7 +13,7 @@ PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "writer_v1.md
 PROMPT_VERSION = "writer_v1"
 
 
-def write_script(content_id: str, tool: str | None = None, db=None) -> dict:
+def write_script(content_id: str, tool: str | None = None, task_id: str = "", db=None) -> dict:
     with session(db) as con:
         crow = con.execute("SELECT * FROM contents WHERE id = ?", (content_id,)).fetchone()
         if not crow:
@@ -26,6 +27,7 @@ def write_script(content_id: str, tool: str | None = None, db=None) -> dict:
     platforms_cfg = load_rule("platforms", db=db)
     platform_spec = platforms_cfg.get(platform, {})
 
+    thread_notes = [n["note"] for n in tasks.list_thread_notes(task_id=task_id, content_id=content_id, db=db)]
     system = PROMPT_PATH.read_text(encoding="utf-8")
     user = json.dumps(
         {
@@ -34,6 +36,7 @@ def write_script(content_id: str, tool: str | None = None, db=None) -> dict:
             "platform_spec": platform_spec,
             "topic": {"title": topic.get("title", ""), "claim": topic.get("claim", "")},
             "brief": brief,
+            "thread_notes": thread_notes,
         },
         ensure_ascii=False,
     )
@@ -41,8 +44,9 @@ def write_script(content_id: str, tool: str | None = None, db=None) -> dict:
         "write",
         system,
         user,
-        context={"content_id": content_id, "platform": platform, "topic": topic, "brief": brief},
+        context={"content_id": content_id, "platform": platform, "topic": topic, "brief": brief, "thread_notes": thread_notes},
         preferred=tool,
+        task_id=task_id,
         db=db,
     )
     script_md = str(res.data.get("script_md", "")).strip()

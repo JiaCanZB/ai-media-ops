@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from app.db import now, session
-from app.hub import gates
+from app.hub import gates, tasks
 from app.rules import load_rule
 from app.tools import hub_router
 
@@ -28,7 +28,7 @@ def _deterministic_rule_check(script_md: str, brief: dict, platform_spec: dict, 
     return hits
 
 
-def check(content_id: str, tool: str | None = None, db=None) -> dict:
+def check(content_id: str, tool: str | None = None, task_id: str = "", db=None) -> dict:
     with session(db) as con:
         crow = con.execute("SELECT * FROM contents WHERE id = ?", (content_id,)).fetchone()
         if not crow:
@@ -53,6 +53,7 @@ def check(content_id: str, tool: str | None = None, db=None) -> dict:
             if t and t in script_md:
                 risk_level = "high"
 
+    thread_notes = [n["note"] for n in tasks.list_thread_notes(task_id=task_id, content_id=content_id, db=db)]
     system = PROMPT_PATH.read_text(encoding="utf-8")
     user = json.dumps(
         {
@@ -62,6 +63,7 @@ def check(content_id: str, tool: str | None = None, db=None) -> dict:
             "rule_hits": rule_hits,
             "brief": brief,
             "script_md": script_md,
+            "thread_notes": thread_notes,
         },
         ensure_ascii=False,
     )
@@ -69,8 +71,9 @@ def check(content_id: str, tool: str | None = None, db=None) -> dict:
         "qc",
         system,
         user,
-        context={"script_md": script_md, "rule_hits": rule_hits, "brief": brief},
+        context={"script_md": script_md, "rule_hits": rule_hits, "brief": brief, "thread_notes": thread_notes},
         preferred=tool,
+        task_id=task_id,
         db=db,
     )
 

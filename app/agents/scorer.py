@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from app.db import now, session
+from app.hub import tasks
 from app.rules import load_rule
 from app.tools import hub_router
 
@@ -19,7 +20,7 @@ def _clamp_score(val) -> float:
     return round(max(0.0, min(5.0, num)), 2)
 
 
-def score_topic(topic_id: str, tool: str | None = None, db=None) -> dict:
+def score_topic(topic_id: str, tool: str | None = None, task_id: str = "", db=None) -> dict:
     with session(db) as con:
         row = con.execute("SELECT * FROM topics WHERE id = ?", (topic_id,)).fetchone()
         if not row:
@@ -31,6 +32,7 @@ def score_topic(topic_id: str, tool: str | None = None, db=None) -> dict:
     weights = weights_cfg["weights"]
     thresholds = weights_cfg["thresholds"]
 
+    thread_notes = [n["note"] for n in tasks.list_thread_notes(task_id=task_id, db=db)] if task_id else []
     system = PROMPT_PATH.read_text(encoding="utf-8")
     user = json.dumps(
         {
@@ -40,7 +42,8 @@ def score_topic(topic_id: str, tool: str | None = None, db=None) -> dict:
                 "claim": topic["claim"],
                 "pillar": topic["pillar"],
                 "source_note": topic["source_note"],
-            }
+            },
+            "thread_notes": thread_notes,
         },
         ensure_ascii=False,
     )
@@ -50,9 +53,11 @@ def score_topic(topic_id: str, tool: str | None = None, db=None) -> dict:
         user,
         context={
             "topic": topic,
+            "thread_notes": thread_notes,
             "require_human_review": bans_cfg.get("require_human_review", []),
         },
         preferred=tool,
+        task_id=task_id,
         db=db,
     )
     scores_raw = res.data.get("scores", {})

@@ -11,7 +11,7 @@ from app.tools import hub_router
 PROMPT_PATH = Path(__file__).resolve().parent.parent / "prompts" / "learner_v1.md"
 
 
-def learn(tool: str | None = None, db=None, export_path: Path | None = None) -> dict:
+def learn(tool: str | None = None, task_id: str = "", db=None, export_path: Path | None = None) -> dict:
     with session(db) as con:
         contents_count = int(con.execute("SELECT COUNT(*) AS n FROM contents").fetchone()["n"] or 0)
         qc_rows = con.execute(
@@ -36,6 +36,7 @@ def learn(tool: str | None = None, db=None, export_path: Path | None = None) -> 
         user,
         context={"summary": summary},
         preferred=tool,
+        task_id=task_id,
         db=db,
     )
 

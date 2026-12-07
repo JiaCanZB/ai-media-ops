@@ -9,7 +9,7 @@ from app.db import session, today
 from app.tools import hub_router
 
 
-def weekly_report(tool: str | None = None, db=None, export_path: Path | None = None) -> dict:
+def weekly_report(tool: str | None = None, task_id: str = "", db=None, export_path: Path | None = None) -> dict:
     with session(db) as con:
         m_row = con.execute(
             "SELECT COUNT(*) AS records, COALESCE(SUM(impressions),0) AS impressions, "
@@ -40,7 +40,7 @@ def weekly_report(tool: str | None = None, db=None, export_path: Path | None = N
 
     system = "你是复盘分析 Agent，输出 JSON（diagnosis 字符串与 writeback_actions 数组）。"
     user = json.dumps({"summary": summary}, ensure_ascii=False)
-    res = hub_router.run_step("report", system, user, context={"summary": summary}, preferred=tool, db=db)
+    res = hub_router.run_step("report", system, user, context={"summary": summary}, preferred=tool, task_id=task_id, db=db)
 
     diagnosis = res.data.get("diagnosis", "")
     writeback_actions = res.data.get("writeback_actions", [])
