@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "hard_block": [
     "全网第一",
     "全网最低",
@@ -9,7 +9,12 @@
     "稳赚不赔",
     "躺赚",
     "包治百病",
-    "零风险"
+    "零风险",
+    "100% guaranteed",
+    "guaranteed profit",
+    "get rich quick",
+    "100% cure",
+    "zero risk"
   ],
   "require_human_review": [
     "医疗",
@@ -19,6 +24,12 @@
     "法律",
     "教育",
     "时政",
-    "未成年"
+    "未成年",
+    "financial advice",
+    "medical advice",
+    "legal advice",
+    "investment return",
+    "crypto signal",
+    "minor"
   ]
 }

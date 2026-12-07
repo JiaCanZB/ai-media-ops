@@ -1,7 +1,8 @@
 {
-  "version": 1,
+  "version": 2,
   "douyin": {
     "format": "video",
+    "language": "zh",
     "aspect_ratio": "9:16",
     "target_seconds": [30, 60],
     "max_title_chars": 30,
@@ -10,6 +11,7 @@
   },
   "xhs": {
     "format": "image_text",
+    "language": "zh",
     "aspect_ratio": "3:4",
     "target_seconds": [20, 60],
     "max_title_chars": 20,
@@ -18,6 +20,7 @@
   },
   "channels": {
     "format": "video",
+    "language": "zh",
     "aspect_ratio": "9:16",
     "target_seconds": [30, 90],
     "max_title_chars": 30,
@@ -26,10 +29,38 @@
   },
   "kuaishou": {
     "format": "video",
+    "language": "zh",
     "aspect_ratio": "9:16",
     "target_seconds": [25, 60],
     "max_title_chars": 30,
     "max_script_chars": 550,
+    "ai_label_required": true
+  },
+  "x": {
+    "format": "post",
+    "language": "en",
+    "aspect_ratio": "16:9",
+    "target_seconds": [0, 0],
+    "max_title_chars": 0,
+    "max_script_chars": 280,
+    "ai_label_required": true
+  },
+  "tiktok": {
+    "format": "video",
+    "language": "en",
+    "aspect_ratio": "9:16",
+    "target_seconds": [15, 60],
+    "max_title_chars": 100,
+    "max_script_chars": 600,
+    "ai_label_required": true
+  },
+  "facebook": {
+    "format": "post",
+    "language": "en",
+    "aspect_ratio": "4:5",
+    "target_seconds": [30, 90],
+    "max_title_chars": 80,
+    "max_script_chars": 1500,
     "ai_label_required": true
   }
 }
