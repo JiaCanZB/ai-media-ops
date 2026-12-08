@@ -11,7 +11,7 @@ from tempfile import mkdtemp
 from app import db
 from app.agents import analyst, learner, qc, scorer, writer
 from app.config import DATA_DIR
-from app.hub import heal, health, tasks
+from app.hub import heal, health, project_agents, tasks
 from app.hub import state as S
 from app.hub.runner import drain_queue
 from app.hub.scheduler import default_scheduler
@@ -235,6 +235,14 @@ def cmd_demo(args) -> None:
     print(f"\n演示完成：数据库、周报和提案保存在 {run_dir}。")
 
 
+def cmd_project_demo(args) -> None:
+    try:
+        result = project_agents.run_project_demo(args.scenario)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    _print("三层多组项目演示", result)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="app.cli", description="AI 自媒体运营中枢")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -304,6 +312,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("tasks", help="任务统计与死信").set_defaults(fn=cmd_tasks)
     sub.add_parser("run", help="启动调度循环").set_defaults(fn=cmd_run)
     sub.add_parser("demo", help="端到端演示（无密钥环境用 Mock；每次运行隔离）").set_defaults(fn=cmd_demo)
+    s = sub.add_parser("project-demo", help="三层多组离线演示，不调用外部服务")
+    s.add_argument("--scenario", choices=project_agents.SCENARIOS, default="normal")
+    s.set_defaults(fn=cmd_project_demo)
     return p
 
 

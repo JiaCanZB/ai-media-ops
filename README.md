@@ -1,6 +1,6 @@
-# ai-media-ops（v0.0.4）
+# ai-media-ops（v0.0.5）
 
-> 当前版本：`v0.0.4` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
+> 当前版本：`v0.0.5` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
 
 AI 自媒体运营系统的**可运行中枢**。
 
@@ -11,9 +11,9 @@ AI 自媒体运营系统的**可运行中枢**。
 
 ## 当前实现范围
 
-| 状态 | v0.0.4 的范围 |
+| 状态 | v0.0.5 的范围 |
 |---|---|
-| 已实现 | 选题打分、脚本初稿、机器质检与人工审核闸门、复盘报告、规则迭代提案；中枢支持任务队列、重试、暂停与恢复。 |
+| 已实现 | 选题打分、脚本初稿、机器质检与人工审核闸门、复盘报告、规则迭代提案；中枢支持任务队列、重试、暂停与恢复；新增两组的三层离线演示。 |
 | 人工执行 | 选题与内容终审、媒体制作与跨平台适配、平台后台发布、提供或录入真实运营数据；规则提案获人工批准后才生效。 |
 | 规划中 | 自动采集、素材生成与剪辑编排、平台直连发布与指标自动回传。适配规则覆盖七个平台，不代表已接通七个平台。 |
 
@@ -63,33 +63,35 @@ env -i PATH="$PATH" HOME="$HOME" python3 -m unittest discover -s tests -v
 
 ---
 
-## 中枢架构（v0.0.4：Super-Agent 控制面 + 三套平级 AI 工具底座）
+## v0.0.5：三层 Agent 与横向项目组
 
+```text
+最高层   Super-Agent                 定目标、授权、裁决
+             ↓ 授权 / 裁决  ↑ 升级 / 交付
+传输层   内容组协调 Agent  ⇄  质检组协调 Agent
+             ↓ 派发 ↑ 回传         ↓ 派发 ↑ 回传
+基础层   写稿／补证 Agent       质检 Agent
 ```
-                    ┌──────────────────────────────────────┐
-                    │   Router / 调度器 (cli / scheduler)   │
-                    │   快慢路径分流 · 线程直通 (note)      │
-                    └──────────────────┬───────────────────┘
-                                       ▼
-┌──────────────────────────────────────────────────────────────────────────┐
-│  中枢控制面 (app/hub/)                                                   │
-│  state（状态机）· tasks（幂等队列+线程直通）· gates（风险闸门）          │
-│  heal（熔断/预算）· health（Watchdog僵死恢复）· runner（Worker隔离分发） │
-└──────────────────────────────────────┬───────────────────────────────────┘
-                                       ▼
-┌──────────────────────────────────────────────────────────────────────────┐
-│  中枢三工具路由 (app/tools/hub_router.py + traces 执行追踪)              │
-│  支持：主工具切换 (--tool) / 熔断互备降级 / 多工具对照赛马 (compare)     │
-│                                                                          │
-│   ┌──────────────┐   平级全栈   ┌──────────────┐   平级全栈   ┌──────────────┐
-│   │   GrokBot    │ ◄═════════► │     Muse     │ ◄═════════► │   DeepSeek   │
-│   │ (grokbot.py) │   互备/赛马  │  (muse.py)   │   互备/赛马  │(deepseek.py) │
-│   └──────────────┘             └──────────────┘             └──────────────┘
-│                   └────────────────► Mock (mock.py) ◄────────────────┘   │
-└──────────────────────────────────────┬───────────────────────────────────┘
-                                       ▼
-        业务环节 Workers (app/agents/)：scorer · writer · qc · analyst · learner
+
+| Agent 层级 | 输入与职责 | 输出与权限 |
+|---|---|---|
+| L1 最高层 Super-Agent | 接收目标，设置优先级、项目组范围与验收标准；裁决跨组、低置信或超权限问题 | 向传输层交付授权任务或裁决；不替代人工发布授权 |
+| L2 传输层 Agent | 接收目标、依赖与产物；在本组授权内判断、下派、跟踪及跨组交接 | 向基础层发限定任务；向其他传输 Agent 交接允许的产物；异常带上下文向上报 |
+| L3 基础层 Agent | 执行传输层交给本组的任务 | 回交产物、证据或阻塞；不跨组派发、不扩大权限 |
+
+项目组是横向边界，不是第四层。调度器、数据库、队列、Watchdog 和风险闸门是三层共用的运行底座。GrokBot、Muse 与 DeepSeek 仍是平行可替换的执行能力，不是三个层级。Laya/Jev 仍只作为传输层的可互换判断候选，演示以可复现的本地规则替代真实模型。
+
+`app/hub/project_agents.py` 的演示定义了内容、质检两组。默认写稿 → 按授权交接 → 质检 → 待人工打包与发布。缺少证据时，内容组传输 Agent 上报，Super-Agent 回派补证，基础层补入明确标记的演示样本并重写后再交接。高风险质检进入人工队列，不产生已发布状态。
+
+在无 `.env` 的干净检出中运行：
+
+```bash
+env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli project-demo --scenario normal
+env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli project-demo --scenario low-confidence
+env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli project-demo --scenario high-risk
 ```
+
+每次写入独立的 `data/demos/project-*/`，含 `project.db` 和 `project_trace.json`。追踪包含项目、消息序号、发送者、接收者、状态及相关任务/产物 ID。项目编排仍是有界的离线命令；可配置多项目、跨进程恢复及部署是后续工作，现有通用调度器未改为三层运行模式。
 
 ### 控制面模块
 
@@ -99,7 +101,7 @@ env -i PATH="$PATH" HOME="$HOME" python3 -m unittest discover -s tests -v
 | 任务队列 | `app/hub/tasks.py` | 幂等键、领取、流转、重试退避、死信 |
 | 自愈 | `app/hub/heal.py` | 熔断器、预算护栏、自动降级、异常自动暂停 |
 | 健康检查 | `app/hub/health.py` | 队列积压、失败率、预算、熔断、暂停状态 |
-| 风险闸门 | `app/hub/gates.py` | 低风险自动打包 / 中风险抽检 / 高风险强制人工 |
+| 风险闸门 | `app/hub/gates.py` | 低风险待人工打包 / 中风险抽检 / 高风险强制人工 |
 | 执行器 | `app/hub/runner.py` | 队列领取、环节分发与失败重试推进 |
 | 调度 | `app/hub/scheduler.py` | 定时任务、全局暂停、异常捕获与告警 |
 

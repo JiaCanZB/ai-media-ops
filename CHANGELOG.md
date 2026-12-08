@@ -2,6 +2,12 @@
 
 All notable changes to `ai-media-ops` will be documented in this file.
 
+## [0.0.5] - 2026-12-09
+
+### Added
+- 新增 `project-demo`：Super-Agent、组间传输 Agent 与本组基础 Agent，复用现有队列、执行器、状态机和 Mock。
+- 离线验证正常交接、缺证升级与回派、高风险人工闸门，导出每次独立的项目追踪；不接入新模型或自动发布。
+
 ## [0.0.4] - 2026-12-08
 
 ### Documentation
