@@ -1,6 +1,6 @@
-# ai-media-ops（v0.0.3）
+# ai-media-ops（v0.0.4）
 
-> 当前版本：`v0.0.3` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
+> 当前版本：`v0.0.4` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
 
 AI 自媒体运营系统的**可运行中枢**。
 
@@ -9,23 +9,43 @@ AI 自媒体运营系统的**可运行中枢**。
 
 ---
 
-## 30 秒跑起来（零依赖）
+## 当前实现范围
+
+| 状态 | v0.0.4 的范围 |
+|---|---|
+| 已实现 | 选题打分、脚本初稿、机器质检与人工审核闸门、复盘报告、规则迭代提案；中枢支持任务队列、重试、暂停与恢复。 |
+| 人工执行 | 选题与内容终审、媒体制作与跨平台适配、平台后台发布、提供或录入真实运营数据；规则提案获人工批准后才生效。 |
+| 规划中 | 自动采集、素材生成与剪辑编排、平台直连发布与指标自动回传。适配规则覆盖七个平台，不代表已接通七个平台。 |
+
+质检闸门只判断内容能否进入人工打包和发布流程、是否还需复核。当前没有自动打包或发布入口。知识库的完整流程包含尚未接入的环节。
+
+## 快速上手：无密钥 Mock 演示
+
+`demo` 是模拟业务演示，不是强制离线模式。它会尝试指定工具；若在配置了真实密钥的环境中启动，可能调用远程服务并产生费用。下面在**没有 `.env` 的干净检出**中清空继承的环境变量，再运行 Mock 演示。无需安装额外依赖，也不使用真实密钥。
+
+在代码库根目录运行：
 
 ```bash
-cd ai-media-ops
-python3 -m app.cli init      # 建库
-python3 -m app.cli demo      # 离线端到端跑一遍全流程（Mock 兜底，无需任何密钥）
-python3 -m app.cli tools     # 查看中枢三套工具（GrokBot / Muse / DeepSeek / Mock）状态
-python3 -m app.cli traces    # 查看 Super-Agent 执行追踪（含延迟与缓存命中）
-python3 -m app.cli health    # 看中枢健康报告
-python3 -m unittest discover -s tests -v
+(
+  if [ -e .env ]; then
+    printf '%s\n' '已有 .env：请换到干净检出运行，勿改现有配置。' >&2
+    exit 1
+  fi
+  env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli demo
+)
+```
+
+演示使用 `data/demo.db` 和样例数据。日常工作库由 `python3 -m app.cli init` 初始化。运行单元测试请使用：
+
+```bash
+env -i PATH="$PATH" HOME="$HOME" python3 -m unittest discover -s tests -v
 ```
 
 只依赖 Python 3.10+ 标准库。接入真实远程 AI 工具（`httpx`）时再装：`pip install -r requirements.txt`。
 
 ---
 
-## 中枢架构（v0.0.3：Super-Agent 控制面 + 三套平级 AI 工具底座）
+## 中枢架构（v0.0.4：Super-Agent 控制面 + 三套平级 AI 工具底座）
 
 ```
                     ┌──────────────────────────────────────┐
@@ -117,7 +137,7 @@ DEEPSEEK_THINKING=0
 
 ```bash
 python3 -m app.cli init                                  # 初始化数据库
-python3 -m app.cli demo                                  # 离线端到端演示
+python3 -m app.cli demo                                  # 演示；无密钥方式见上文
 python3 -m app.cli tools                                 # 查看 GrokBot / Muse / DeepSeek 状态
 python3 -m app.cli traces                                # 查看 Super-Agent 执行追踪
 python3 -m app.cli note    --task TK-xxx --text "..."    # 线程直通：向活跃任务注入补充指令
@@ -135,7 +155,7 @@ python3 -m app.cli run                                   # 启动调度循环（
 ## 安全底线（写死在代码里）
 
 1. **高风险内容永不自动发布**（`gates.py` 常量，不靠人记）。
-2. **发布默认人工**：中枢只产出「发布包」，不代替人点发布。
+2. **打包和发布由人完成**：中枢给出质检结论和闸门决定，不代替人打包或点发布。
 3. **不写爬虫**：指标靠后台导出与第三方数据工具导入。
 4. **密钥不入库**：`.env` + `.gitignore`。
 5. **一键暂停**：`pause` 后调度与任务领取全部停摆，`resume` 才恢复。

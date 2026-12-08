@@ -2,6 +2,12 @@
 
 All notable changes to `ai-media-ops` will be documented in this file.
 
+## [0.0.4] - 2026-12-08
+
+### Documentation
+- 明确 `demo` 的远程调用和费用边界，提供无密钥 Mock 快速上手及独立的工作库、单测入口。
+- 区分已实现、人工执行和规划中功能，明确发布包仍需人工发布；不修改运行逻辑。
+
 ## [0.0.3] - 2026-12-07
 
 ### Added & Changed
