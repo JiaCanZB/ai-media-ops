@@ -27,7 +27,7 @@ def evaluate(
 ) -> dict:
     """根据质检结论与风险等级给出放行决策。
 
-    注意：即使低风险通过，也只进入「待人工确认发布包」，不自动点发布。
+    注意：即使低风险通过，也只进入待人工打包与发布流程，不自动打包或发布。
     """
     level = (risk_level or "mid").lower()
     if level not in VALID_RISKS:
@@ -62,7 +62,7 @@ def evaluate(
             "decision": "sample_review" if sampled else "approved_for_package",
             "require_human": sampled,
             "auto_publish": False,
-            "reason": "中风险命中抽检，需人工复核" if sampled else "中风险未命中抽检，可生成发布包待发布",
+            "reason": "中风险命中抽检，需人工复核" if sampled else "中风险未命中抽检，待人工打包与发布",
         }
 
     return {
@@ -71,5 +71,5 @@ def evaluate(
         "decision": "approved_for_package",
         "require_human": False,
         "auto_publish": False,
-        "reason": "低风险且质检通过，可自动打包待人工发布",
+        "reason": "低风险且质检通过，待人工打包与发布",
     }

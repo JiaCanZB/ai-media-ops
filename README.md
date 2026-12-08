@@ -53,7 +53,7 @@ AI 自媒体运营系统的**可运行中枢**。
 )
 ```
 
-演示使用 `data/demo.db` 和样例数据。日常工作库由 `python3 -m app.cli init` 初始化。运行单元测试请使用：
+每次演示在 `data/demos/run-*/` 创建独立数据库、周报和提案。终端会显示实际路径；演示不会重用旧数据或覆盖工作库的导出。日常工作库由 `python3 -m app.cli init` 初始化。运行单元测试请使用：
 
 ```bash
 env -i PATH="$PATH" HOME="$HOME" python3 -m unittest discover -s tests -v
@@ -154,7 +154,9 @@ DEEPSEEK_THINKING=0
 ## 常用命令
 
 ```bash
-python3 -m app.cli init                                  # 初始化数据库
+python3 -m app.cli init                                  # 初始化工作库
+python3 -m app.cli seed --platform douyin                # 仅测试库：生成示例 ID 后再打分、写稿和质检
+python3 -m app.cli report --week 2026-W50                # 可选：指定 ISO 周
 python3 -m app.cli demo                                  # 演示；无密钥方式见上文
 python3 -m app.cli tools                                 # 查看 GrokBot / Muse / DeepSeek 状态
 python3 -m app.cli traces                                # 查看 Super-Agent 执行追踪
@@ -169,6 +171,8 @@ python3 -m app.cli run                                   # 启动调度循环（
 ```
 
 ---
+
+周报默认统计当前 UTC 周（周一至周日）；可用 `--week YYYY-Www` 查看过去某周。指标按采集时间、内容按创建时间、成本按记账日期归入对应周。当前周报没有全库累计口径。
 
 ## 安全底线（写死在代码里）
 

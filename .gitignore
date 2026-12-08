@@ -6,5 +6,6 @@ data/*.db
 data/*.db-wal
 data/*.db-shm
 data/exports/
+data/demos/
 data/assets/
 .DS_Store

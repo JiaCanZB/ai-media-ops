@@ -1,10 +1,14 @@
 """核心中枢、引擎路由、风险闸门与端到端闭环单元测试（零外部依赖）。"""
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stdout
+from datetime import date
 from pathlib import Path
+from unittest.mock import patch
 
 from app import cli, db
 from app.agents import analyst, learner, qc, scorer, writer
@@ -139,13 +143,65 @@ class HubAndPipelineTests(unittest.TestCase):
         self.assertFalse(qc_res["passed"])
         self.assertEqual(qc_res["gate"]["decision"], "blocked")
 
-    def test_cli_demo_smoke(self) -> None:
-        orig_demo_db = cli.DEMO_DB
-        cli.DEMO_DB = self.root / "demo.db"
-        try:
+    def test_cli_demo_runs_are_isolated(self) -> None:
+        demo_dir = self.root / "demos"
+        with patch.object(cli, "DEMO_DIR", demo_dir), redirect_stdout(io.StringIO()) as output:
             cli.main(["demo"])
-        finally:
-            cli.DEMO_DB = orig_demo_db
+            cli.main(["demo"])
+
+        runs = sorted(demo_dir.iterdir())
+        self.assertEqual(len(runs), 2)
+        self.assertEqual(output.getvalue().count('"processed": 3'), 2)
+        for run in runs:
+            with db.session(run / "demo.db") as con:
+                row = con.execute("SELECT COUNT(*), SUM(impressions), SUM(followers_gained) FROM metrics").fetchone()
+                self.assertEqual(tuple(row), (1, 12000, 120))
+                self.assertEqual(con.execute("SELECT COUNT(*) FROM learnings").fetchone()[0], 2)
+            self.assertEqual(tasks.stats(db=run / "demo.db"), {S.DONE: 3})
+            self.assertTrue((run / "weekly_report.md").is_file())
+            self.assertTrue((run / "proposals.md").is_file())
+        with db.session(self.db_path) as con:
+            self.assertEqual(con.execute("SELECT COUNT(*) FROM metrics").fetchone()[0], 0)
+
+    def test_weekly_report_respects_utc_week_bounds(self) -> None:
+        with db.session(self.db_path) as con:
+            con.executemany("INSERT INTO metrics(captured_at, impressions) VALUES (?, ?)", [
+                ("2026-12-06 23:59:59", 50),              # previous week
+                ("2026-12-07T08:00:00+08:00", 100),      # Monday 00:00 UTC
+                ("2026-12-13T23:59:59Z", 200),           # Sunday end
+                ("2026-12-14 00:00:00", 400),            # next week
+                (None, 800),                             # undated
+            ])
+            con.executemany("INSERT INTO contents(id, created_at) VALUES (?, ?)", [
+                ("older", "2026-12-06"), ("current", "2026-12-07"), ("next", "2026-12-14"),
+            ])
+            con.executemany("INSERT INTO costs(day, tokens, cost_cny) VALUES (?, ?, ?)", [
+                ("2026-12-06", 1000, 2), ("2026-12-07", 100, 0.25),
+                ("2026-12-13", 200, 0.5), ("2026-12-14", 2000, 4),
+            ])
+        path = self.root / "weekly.md"
+        summary = analyst.weekly_report(db=self.db_path, export_path=path, week="2026-W50")["summary"]
+        self.assertEqual((summary["week"], summary["period_start"], summary["period_end"], summary["timezone"]),
+                         ("2026-W50", "2026-12-07", "2026-12-13", "UTC"))
+        self.assertEqual((summary["metric_records"], summary["impressions"], summary["contents_count"]),
+                         (2, 300, 1))
+        self.assertEqual((summary["total_tokens"], summary["total_cost_cny"]), (300, 0.75))
+        self.assertIn("2026-12-07 至 2026-12-13", path.read_text())
+
+    def test_iso_week_default_rollover_and_invalid_input(self) -> None:
+        self.assertEqual(analyst.week_bounds(as_of=date(2027, 1, 1)),
+                         ("2026-W53", date(2026, 12, 28), date(2027, 1, 4)))
+        for invalid in ("2026-W00", "2026-W54", "2026-W5", "2026-51"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                analyst.week_bounds(invalid)
+        self.assertEqual(cli.build_parser().parse_args(["report", "--week", "2026-W50"]).week, "2026-W50")
+
+    def test_gate_messages_do_not_promise_automatic_packaging(self) -> None:
+        for risk in ("low", "mid"):
+            result = gates.evaluate(risk, qc_passed=True, sample_rate=0)
+            self.assertEqual(result["decision"], "approved_for_package")
+            self.assertFalse(result["auto_publish"])
+            self.assertIn("待人工打包与发布", result["reason"])
 
     def test_peer_hub_tools_grokbot_muse_and_deepseek_cover_all_steps(self) -> None:
         self.assertEqual(GrokBotTool.supported_steps, tool_base.SUPPORTED_STEPS)

@@ -9,6 +9,11 @@ All notable changes to `ai-media-ops` will be documented in this file.
 - 区分已实现、人工执行和规划中功能，明确发布包仍需人工发布；不修改运行逻辑。
 - 补充 Laya 与 Jev 平行、可替换的结构化判断层及适用场景、接入与降级边界；仅文档，不改变现有三工具或运行逻辑。
 
+### Fixed
+- 每次 Mock 演示使用独立数据库和导出，避免重跑污染指标或跳过队列任务。
+- 周报按 UTC ISO 周筛选指标、内容和成本并显示范围；CLI 支持 `report --week`。
+- 补齐测试库 `seed` 指引；质检通过明确提示待人工打包与发布。
+
 ## [0.0.3] - 2026-12-07
 
 ### Added & Changed
