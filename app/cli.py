@@ -6,6 +6,7 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import mkdtemp
 
 from app import db
 from app.agents import analyst, learner, qc, scorer, writer
@@ -16,7 +17,7 @@ from app.hub.runner import drain_queue
 from app.hub.scheduler import default_scheduler
 from app.tools import hub_router
 
-DEMO_DB = DATA_DIR / "demo.db"
+DEMO_DIR = DATA_DIR / "demos"
 
 
 def _stamp() -> str:
@@ -79,8 +80,16 @@ def cmd_qc(args) -> None:
     _print("质检与风险闸门", qc.check(args.content, tool=args.tool))
 
 
+def _report_week(value: str) -> str:
+    try:
+        analyst.week_bounds(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+    return value
+
+
 def cmd_report(args) -> None:
-    _print("复盘报告", analyst.weekly_report(tool=args.tool))
+    _print("复盘报告", analyst.weekly_report(tool=args.tool, week=args.week))
 
 
 def cmd_learn(args) -> None:
@@ -153,9 +162,11 @@ def cmd_run(args) -> None:
 # ---------- 端到端演示 ----------
 
 def cmd_demo(args) -> None:
-    """离线跑通全流程：无需任何密钥，使用 Mock 引擎。"""
-    path = db.init_db(DEMO_DB)
-    _print("1) 演示库", str(path))
+    """在独立目录演示流程；无密钥的干净环境使用 Mock。"""
+    DEMO_DIR.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(mkdtemp(prefix="run-", dir=DEMO_DIR))
+    demo_db = db.init_db(run_dir / "demo.db")
+    _print("1) 演示库", str(demo_db))
 
     topic_id = f"T-{_stamp()}-001"
     content_id = f"C-{_stamp()}-001"
@@ -169,7 +180,7 @@ def cmd_demo(args) -> None:
         "must_include": [],
         "must_exclude": ["竞品名", "收益承诺"],
     }
-    with db.session(DEMO_DB) as con:
+    with db.session(demo_db) as con:
         con.execute(
             "INSERT OR REPLACE INTO topics(id, title, claim, pillar, source_note, status, created_at) "
             "VALUES(?,?,?,?,?,?,?)",
@@ -184,12 +195,12 @@ def cmd_demo(args) -> None:
         )
     _print("2) 写入选题与内容", {"topic_id": topic_id, "content_id": content_id})
 
-    _print("3) 选题打分（中枢工具路由）", scorer.score_topic(topic_id, db=DEMO_DB))
-    written = writer.write_script(content_id, db=DEMO_DB)
+    _print("3) 选题打分（中枢工具路由）", scorer.score_topic(topic_id, db=demo_db))
+    written = writer.write_script(content_id, db=demo_db)
     _print("4) 脚本生成", written)
-    _print("5) 质检 + 风险闸门", qc.check(content_id, db=DEMO_DB))
+    _print("5) 质检 + 风险闸门", qc.check(content_id, db=demo_db))
 
-    with db.session(DEMO_DB) as con:
+    with db.session(demo_db) as con:
         con.execute(
             "INSERT INTO metrics(content_id, window, impressions, clicks, ctr, finish_rate, "
             "likes, comments, saves, shares, followers_gained, source, captured_at) "
@@ -199,29 +210,29 @@ def cmd_demo(args) -> None:
         )
     _print("6) 指标录入", {"content_id": content_id, "impressions": 12000})
 
-    _print("7) 复盘报告", analyst.weekly_report(db=DEMO_DB))
-    _print("8) 规则迭代提案（需人工批准）", learner.learn(db=DEMO_DB))
+    _print("7) 复盘报告", analyst.weekly_report(db=demo_db, export_path=run_dir / "weekly_report.md"))
+    _print("8) 规则迭代提案（需人工批准）", learner.learn(db=demo_db, export_path=run_dir / "proposals.md"))
     _print("8b) 三工具对照赛马（GrokBot vs Muse vs DeepSeek）", {
-        "grokbot": scorer.score_topic(topic_id, tool="grokbot", db=DEMO_DB)["engine"],
-        "muse": scorer.score_topic(topic_id, tool="muse", db=DEMO_DB)["engine"],
-        "deepseek": scorer.score_topic(topic_id, tool="deepseek", db=DEMO_DB)["engine"],
-        "catalog": hub_router.tool_catalog(db=DEMO_DB),
-        "traces_count": len(hub_router.recent_traces(limit=50, db=DEMO_DB)),
+        "grokbot": scorer.score_topic(topic_id, tool="grokbot", db=demo_db)["engine"],
+        "muse": scorer.score_topic(topic_id, tool="muse", db=demo_db)["engine"],
+        "deepseek": scorer.score_topic(topic_id, tool="deepseek", db=demo_db)["engine"],
+        "catalog": hub_router.tool_catalog(db=demo_db),
+        "traces_count": len(hub_router.recent_traces(limit=50, db=demo_db)),
     })
 
     for step in ("score", "write", "qc"):
         tasks.enqueue(step, topic_id=topic_id, content_id=content_id,
-                      key_parts=("demo", step), db=DEMO_DB)
-    _print("9) 队列消费", {"processed": drain_queue(db=DEMO_DB), "stats": tasks.stats(db=DEMO_DB)})
+                      key_parts=("demo", step), db=demo_db)
+    _print("9) 队列消费", {"processed": drain_queue(db=demo_db), "stats": tasks.stats(db=demo_db)})
 
-    _print("10) 健康报告", health.report(db=DEMO_DB))
+    _print("10) 健康报告", health.report(db=demo_db))
 
-    heal.pause("demo", db=DEMO_DB)
-    _print("11) 一键暂停演示", {"paused": heal.paused(db=DEMO_DB),
-                              "claim_while_paused": tasks.claim(db=DEMO_DB)})
-    heal.resume(db=DEMO_DB)
-    _print("12) 已恢复", {"paused": heal.paused(db=DEMO_DB)})
-    print("\n演示完成：全流程在无密钥、无外部依赖的情况下跑通。")
+    heal.pause("demo", db=demo_db)
+    _print("11) 一键暂停演示", {"paused": heal.paused(db=demo_db),
+                              "claim_while_paused": tasks.claim(db=demo_db)})
+    heal.resume(db=demo_db)
+    _print("12) 已恢复", {"paused": heal.paused(db=demo_db)})
+    print(f"\n演示完成：数据库、周报和提案保存在 {run_dir}。")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -250,6 +261,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_qc)
 
     s = sub.add_parser("report", help="生成复盘报告")
+    s.add_argument("--week", type=_report_week, help="ISO 周，格式 YYYY-Www（默认当前 UTC 周）")
     s.add_argument("--tool", default=None, help="指定中枢 AI 工具（grokbot | muse | deepseek | mock）")
     s.set_defaults(fn=cmd_report)
 
@@ -291,7 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("resume", help="恢复运行").set_defaults(fn=cmd_resume)
     sub.add_parser("tasks", help="任务统计与死信").set_defaults(fn=cmd_tasks)
     sub.add_parser("run", help="启动调度循环").set_defaults(fn=cmd_run)
-    sub.add_parser("demo", help="离线端到端演示（无需密钥）").set_defaults(fn=cmd_demo)
+    sub.add_parser("demo", help="端到端演示（无密钥环境用 Mock；每次运行隔离）").set_defaults(fn=cmd_demo)
     return p
 
 
