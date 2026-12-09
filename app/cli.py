@@ -11,7 +11,7 @@ from tempfile import mkdtemp
 from app import db
 from app.agents import analyst, learner, qc, scorer, writer
 from app.config import DATA_DIR
-from app.hub import heal, health, project_agents, tasks
+from app.hub import decisions, heal, health, project_agents, tasks
 from app.hub import state as S
 from app.hub.runner import drain_queue
 from app.hub.scheduler import default_scheduler
@@ -237,7 +237,9 @@ def cmd_demo(args) -> None:
 
 def cmd_project_demo(args) -> None:
     try:
-        result = project_agents.run_project_demo(args.scenario)
+        result = project_agents.run_project_demo(
+            args.scenario, decision_backend=args.decision_backend, decision_case=args.decision_case,
+        )
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
     _print("三层多组项目演示", result)
@@ -314,6 +316,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("demo", help="端到端演示（无密钥环境用 Mock；每次运行隔离）").set_defaults(fn=cmd_demo)
     s = sub.add_parser("project-demo", help="三层多组离线演示，不调用外部服务")
     s.add_argument("--scenario", choices=project_agents.SCENARIOS, default="normal")
+    s.add_argument("--decision-backend", choices=decisions.BACKENDS,
+                   help="启用第二层离线判断，指定主模拟后端")
+    s.add_argument("--decision-case", choices=decisions.CASES,
+                   help="模拟故障或人工判定（默认 ok）")
     s.set_defaults(fn=cmd_project_demo)
     return p
 
