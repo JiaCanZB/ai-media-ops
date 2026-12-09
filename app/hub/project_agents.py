@@ -8,7 +8,7 @@ from tempfile import mkdtemp
 
 from app import db
 from app.config import DATA_DIR, SETTINGS
-from app.hub import runner, state as S, tasks
+from app.hub import decisions, runner, state as S, tasks
 
 PROJECT_DEMO_DIR = DATA_DIR / "demos"
 SCENARIOS = ("normal", "low-confidence", "high-risk")
@@ -145,7 +145,12 @@ def _seed(database: Path, scenario: str, topic_id: str, content_id: str) -> None
                     (content_id, topic_id, "douyin", "video", json.dumps(brief, ensure_ascii=False), "draft", db.now()))
 
 
-def run_project_demo(scenario: str = "normal") -> dict:
+def run_project_demo(scenario: str = "normal", *, decision_backend: str | None = None,
+                     decision_case: str | None = None) -> dict:
+    if decision_case is not None and decision_backend is None:
+        raise ValueError("--decision-case 需要 --decision-backend。")
+    decision_router = (decisions.offline_router(decision_backend, decision_case or "ok")
+                       if decision_backend is not None else None)
     if scenario not in SCENARIOS:
         raise ValueError(f"未知演示情景：{scenario}")
     if (SETTINGS.tool != "mock" or SETTINGS.fallback_tool != "mock" or SETTINGS.notify_webhook
@@ -190,6 +195,22 @@ def run_project_demo(scenario: str = "normal") -> dict:
                 raw = con.execute("SELECT brief_json FROM contents WHERE id = ?", (content_id,)).fetchone()
             if not content.can_forward(json.loads(raw["brief_json"]).get("support", []), content_id):
                 return escalate_for_human(content, "evidence_still_missing", "blocked")
+
+        if decision_router is not None:
+            result = decision_router.evaluate(decisions.HandoffContext(has_evidence=True))
+            for index, attempt in enumerate(result.attempts, start=1):
+                trace.record("decision_attempt", content.address, content.address, artifact_id=content_id,
+                             attempt=index, provider=attempt.provider, status=attempt.status,
+                             mode="offline_fixture")
+            trace.record("decision_result", content.address, content.address, artifact_id=content_id,
+                         primary=decision_backend, provider=result.provider, decision=result.action,
+                         reason=result.reason, mode="offline_fixture")
+            if result.action != "continue_to_qc":
+                task_id = tasks.enqueue_review("decision_review", topic_id=topic_id, content_id=content_id,
+                                               reason=result.reason, key_parts=(trace.project_id,), db=database)
+                content.escalate("decision_requires_review", artifact_id=content_id, task_id=task_id,
+                                 task_state=S.AWAITING_REVIEW, reason=result.reason)
+                return top.decide(content.group, "decision_requires_review")
 
         content.handoff(quality, "draft", content_id)
         state = quality.assign_to(reviewer, "qc")

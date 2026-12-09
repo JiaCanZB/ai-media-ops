@@ -19,6 +19,16 @@ def make_key(*parts: str) -> str:
 def enqueue(step: str, topic_id: str = "", content_id: str = "", key_parts: tuple = (),
             max_attempt: int = 3, db=None) -> str:
     """幂等入队：同一个幂等键只会产生一个任务。"""
+    return _enqueue(step, topic_id, content_id, key_parts, max_attempt, S.QUEUED, None, db)
+
+
+def enqueue_review(step: str, *, topic_id: str, content_id: str, reason: str,
+                   key_parts: tuple = (), db=None) -> str:
+    """原子创建人工待审记录，不经过可被执行器领取的 queued 状态。"""
+    return _enqueue(step, topic_id, content_id, key_parts, 1, S.AWAITING_REVIEW, reason, db)
+
+
+def _enqueue(step, topic_id, content_id, key_parts, max_attempt, state, reason, db) -> str:
     key = make_key(step, topic_id, content_id, *key_parts)
     with session(db) as con:
         row = con.execute("SELECT id FROM tasks WHERE idempotency_key = ?", (key,)).fetchone()
@@ -28,8 +38,8 @@ def enqueue(step: str, topic_id: str = "", content_id: str = "", key_parts: tupl
         ts = now()
         con.execute(
             "INSERT INTO tasks(id, idempotency_key, step, topic_id, content_id, state, "
-            "max_attempt, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?)",
-            (task_id, key, step, topic_id, content_id, S.QUEUED, max_attempt, ts, ts),
+            "max_attempt, error, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (task_id, key, step, topic_id, content_id, state, max_attempt, reason, ts, ts),
         )
         return task_id
 
