@@ -81,18 +81,18 @@ class TransportAgent:
                           artifact_id=artifact_id, decision=decision, provider="mock_rule")
         return bool(evidence)
 
-    def handoff(self, target: TransportAgent, artifact_kind: str, artifact_id: str) -> None:
+    def handoff(self, target: TransportAgent, artifact_kind: str, artifact_id: str, revision: int = 1) -> None:
         if (target.trace is not self.trace or
                 (self.group, target.group, artifact_kind) not in HANDOFFS or not artifact_id):
             self.escalate("invalid_handoff", target_group=target.group, artifact_kind=artifact_kind)
             raise PermissionError("未授权或缺少交付物的组间交接")
         self.trace.record("handoff", self.address, target.address,
-                          artifact_kind=artifact_kind, artifact_id=artifact_id, status="offered")
-        target._receive(self, artifact_kind, artifact_id)
+                          artifact_kind=artifact_kind, artifact_id=artifact_id, revision=revision, status="offered")
+        target._receive(self, artifact_kind, artifact_id, revision)
 
-    def _receive(self, source: TransportAgent, artifact_kind: str, artifact_id: str) -> None:
+    def _receive(self, source: TransportAgent, artifact_kind: str, artifact_id: str, revision: int) -> None:
         self.trace.record("handoff_ack", self.address, source.address,
-                          artifact_kind=artifact_kind, artifact_id=artifact_id, status="received")
+                          artifact_kind=artifact_kind, artifact_id=artifact_id, revision=revision, status="received")
 
     def escalate(self, issue: str, **context) -> None:
         self.trace.record("escalate", self.address, "super", issue=issue, **context)
@@ -145,6 +145,12 @@ def _seed(database: Path, scenario: str, topic_id: str, content_id: str) -> None
                     (content_id, topic_id, "douyin", "video", json.dumps(brief, ensure_ascii=False), "draft", db.now()))
 
 
+def require_offline() -> None:
+    if (SETTINGS.tool != "mock" or SETTINGS.fallback_tool != "mock" or SETTINGS.notify_webhook
+            or SETTINGS.grokbot_api_key or SETTINGS.muse_api_key or SETTINGS.deepseek_api_key):
+        raise ValueError("请在无密钥、无 Webhook，且主备工具均为 mock 的环境运行项目演示。")
+
+
 def run_project_demo(scenario: str = "normal", *, decision_backend: str | None = None,
                      decision_case: str | None = None) -> dict:
     if decision_case is not None and decision_backend is None:
@@ -153,9 +159,7 @@ def run_project_demo(scenario: str = "normal", *, decision_backend: str | None =
                        if decision_backend is not None else None)
     if scenario not in SCENARIOS:
         raise ValueError(f"未知演示情景：{scenario}")
-    if (SETTINGS.tool != "mock" or SETTINGS.fallback_tool != "mock" or SETTINGS.notify_webhook
-            or SETTINGS.grokbot_api_key or SETTINGS.muse_api_key or SETTINGS.deepseek_api_key):
-        raise ValueError("请在无密钥、无 Webhook，且主备工具均为 mock 的环境运行项目演示。")
+    require_offline()
     PROJECT_DEMO_DIR.mkdir(parents=True, exist_ok=True)
     run_dir = Path(mkdtemp(prefix="project-", dir=PROJECT_DEMO_DIR))
     database = db.init_db(run_dir / "project.db")
@@ -175,7 +179,8 @@ def run_project_demo(scenario: str = "normal", *, decision_backend: str | None =
         return top.decide(group.group, issue)
 
     def flow() -> str:
-        state = content.assign_to(maker, "write")
+        revision = 1
+        state = content.assign_to(maker, "write", revision=revision)
         if state != S.DONE:
             return escalate_for_human(content, "worker_blocked", state)
 
@@ -187,7 +192,8 @@ def run_project_demo(scenario: str = "normal", *, decision_backend: str | None =
                 return "awaiting_human"
             if content.assign_to(maker, "verify_evidence") != S.DONE:
                 return escalate_for_human(content, "evidence_unavailable", "blocked")
-            state = content.assign_to(maker, "write", revision=2)
+            revision += 1
+            state = content.assign_to(maker, "write", revision=revision)
             if state != S.DONE:
                 return escalate_for_human(content, "worker_blocked", state)
 
@@ -212,12 +218,12 @@ def run_project_demo(scenario: str = "normal", *, decision_backend: str | None =
                                  task_state=S.AWAITING_REVIEW, reason=result.reason)
                 return top.decide(content.group, "decision_requires_review")
 
-        content.handoff(quality, "draft", content_id)
-        state = quality.assign_to(reviewer, "qc")
+        content.handoff(quality, "draft", content_id, revision=revision)
+        state = quality.assign_to(reviewer, "qc", revision=revision)
         if state != S.DONE:
             return escalate_for_human(quality, "qc_requires_review", state)
         trace.record("handover_up", quality.address, "super", artifact_id=content_id,
-                     status="awaiting_manual_packaging")
+                     revision=revision, status="awaiting_manual_packaging")
         return "awaiting_manual_packaging"
 
     status = flow()
