@@ -14,7 +14,7 @@ from app.hub import decisions, gates, project_agents, state as S, tasks
 
 DEMO_DIR = DATA_DIR / "demos"
 SCENARIOS = ("normal", "rework", "rework-exhausted", "high-risk", "stale-audit",
-             "missing-audit", "missing-evidence")
+             "missing-audit", "invalid-audit", "missing-evidence")
 ROLES = {
     "data": ("find_sources", "analyze_evidence"),
     "creative": ("plan_brief", "verify_brief"),
@@ -94,27 +94,44 @@ def bound_review(draft: Artifact, report: Artifact | None) -> bool:
         and draft.valid() and report.valid() and report.ref.project_id == draft.ref.project_id
         and report.ref.revision == draft.ref.revision
         and report.export()["parent_refs"] == [draft.ref.as_dict()]
+        and report.export()["evidence_refs"] == draft.export()["evidence_refs"]
     )
 
 
 def route_acceptance(draft: Artifact, report: Artifact | None, reworks: int,
                      max_reworks: int, *, matched: bool) -> str:
     # 独立的风险信号比 blocked / awaiting_review 优先，不能靠技术返回覆盖。
-    if draft.body["risk"] in gates.NEVER_AUTO_PUBLISH_RISKS:
+    risk = draft.body.get("risk")
+    if not isinstance(risk, str) or risk not in gates.VALID_RISKS or risk in gates.NEVER_AUTO_PUBLISH_RISKS:
         return "risk_requires_human"
     if not report or not matched or not bound_review(draft, report):
         return "missing_or_stale_audit"
     audit = report.body
-    gate = audit["gate"]
-    if (audit["risk"] != draft.body["risk"] or gate["risk_level"] != audit["risk"]
-            or gate["auto_publish"] is not False):
+    if not isinstance(audit, dict):
         return "audit_gate_mismatch"
-    if audit["hard_manual"] or gate["decision"] in {"manual_review", "sample_review"}:
+    gate, findings = audit.get("gate"), audit.get("findings")
+    if (not isinstance(gate, dict) or not isinstance(findings, list)
+            or audit.get("risk") != risk or gate.get("risk_level") != risk
+            or gate.get("auto_publish") is not False or not isinstance(audit.get("hard_manual"), bool)):
+        return "audit_gate_mismatch"
+    if audit["hard_manual"] or gate.get("decision") in ("manual_review", "sample_review"):
         return "risk_requires_human"
-    if audit["verdict"] == "pass" and not audit["findings"] and gate["decision"] == "approved_for_package":
+    # 版本一致仍需重算闸门。兼容只返回风险、决定与发布标记的简版报告。
+    passed = not findings
+    expected = gates.evaluate(risk, passed, seed_key=draft.ref.digest)
+    if (audit.get("verdict") != ("pass" if passed else "reject")
+            or gate.get("decision") != expected["decision"]
+            or gate.get("qc_passed", passed) is not passed
+            or gate.get("require_human", expected["require_human"]) is not expected["require_human"]):
+        return "audit_gate_mismatch"
+    if passed and not expected["require_human"]:
         return "accepted"
-    if (audit["verdict"] == "reject" and gate["decision"] == "blocked" and audit["findings"]
-            and all(f["recoverable"] for f in audit["findings"])):
+    refs = draft.export()["evidence_refs"]
+    if findings and refs and all(
+        isinstance(f, dict) and f.get("recoverable") is True and f.get("evidence_refs") == refs
+        and isinstance(f.get("code"), str) and f["code"].strip()
+        and isinstance(f.get("action"), str) and f["action"].strip() for f in findings
+    ):
         return "rework" if reworks < max_reworks else "rework_limit"
     return "audit_requires_human"
 
@@ -319,6 +336,9 @@ class Workflow:
         def report(findings: list[dict]) -> Artifact:
             risk = draft.body["risk"]
             gate = gates.evaluate(risk, not findings, seed_key=draft.ref.digest)
+            if self.scenario == "invalid-audit":
+                # 版本和摘要均正确，但“待打包”与强制人审标记相互矛盾。
+                gate["require_human"] = True
             report = self.issue_artifact("audit", revision, {
                 "verdict": "reject" if findings else "pass", "risk": risk, "gate": gate,
                 "hard_manual": risk in gates.NEVER_AUTO_PUBLISH_RISKS,
@@ -339,9 +359,11 @@ class Workflow:
         def decide() -> tuple[str, Artifact]:
             outcome = route_acceptance(draft, report, self.reworks, self.max_reworks, matched=matched)
             audit_state = "missing" if report is None else ("matched" if matched else "stale")
+            audit_body = report.body if report is not None and matched else {}
+            findings = audit_body.get("findings") if isinstance(audit_body, dict) else None
             summary = {"outcome": outcome, "draft": draft.ref.as_dict(),
                        "audit": report.ref.as_dict() if report else None,
-                       "findings": report.body["findings"] if report and matched else [],
+                       "findings": findings if isinstance(findings, list) else [],
                        "matched": matched, "audit_state": audit_state,
                        "reworks": self.reworks, "auto_publish": False}
             kind = "rework" if outcome == "rework" else "acceptance"

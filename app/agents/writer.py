@@ -59,11 +59,15 @@ def write_script(content_id: str, tool: str | None = None, task_id: str = "", db
         task_id=task_id,
         db=db,
     )
-    script_md = str(res.data.get("script_md", "")).strip()
+    script_md = res.data.get("script_md")
+    if not isinstance(script_md, str) or not script_md.strip():
+        raise ValueError("写稿结果缺少有效正文，保留原稿和质检记录。")
+    script_md = script_md.strip()
 
     with session(db) as con:
         con.execute(
-            "UPDATE contents SET script_md = ?, prompt_version = ?, status = 'in_review' WHERE id = ?",
+            "UPDATE contents SET script_md = ?, prompt_version = ?, status = 'in_review', "
+            "qc_report_json = NULL, qc_by = NULL, qc_at = NULL, gate_decision = NULL WHERE id = ?",
             (script_md, PROMPT_VERSION, content_id),
         )
 

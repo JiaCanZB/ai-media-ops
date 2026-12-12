@@ -61,7 +61,10 @@ def learn(tool: str | None = None, task_id: str = "", db=None, export_path: Path
 
     target = Path(export_path) if export_path else (EXPORT_DIR / "proposals.md")
     target.parent.mkdir(parents=True, exist_ok=True)
-    lines = ["# 规则与提示词迭代提案\n", "> 必须经人工批准（`python3 -m app.cli approve --id <ID>`）并核验后写入规则。\n"]
+    note = ("提案编号只在本次数据库内有效。请勿用演示库的编号审批工作库中的提案。"
+            if db is not None else
+            "先核对当前工作库和提案编号，再由人工执行 `python3 -m app.cli approve --id <ID>`。")
+    lines = ["# 规则与提示词迭代提案\n", f"> {note}批准只登记决定，规则和提示词仍需手动更新。\n"]
     for r in pending_rows:
         mark = "x" if r["status"] == "approved" else " "
         lines.append(f"- [{mark}] `#{r['id']}` [{r['scope']}] ({r['status']}) {r['proposal']}")

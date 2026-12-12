@@ -47,14 +47,20 @@ def _deterministic_rule_check(script_md: str, brief: dict, platform_spec: dict, 
     return hits
 
 
+def _review_input(con, content_id: str) -> dict:
+    row = con.execute(
+        "SELECT c.topic_id, c.platform, c.brief_json, c.script_md, c.prompt_version, c.status, "
+        "t.title, t.claim, t.risk_level FROM contents c LEFT JOIN topics t ON t.id = c.topic_id "
+        "WHERE c.id = ?", (content_id,),
+    ).fetchone()
+    if not row:
+        raise ValueError(f"内容不存在：{content_id}")
+    return dict(row)
+
+
 def check(content_id: str, tool: str | None = None, task_id: str = "", db=None) -> dict:
     with session(db) as con:
-        crow = con.execute("SELECT * FROM contents WHERE id = ?", (content_id,)).fetchone()
-        if not crow:
-            raise ValueError(f"内容不存在：{content_id}")
-        content = dict(crow)
-        trow = con.execute("SELECT * FROM topics WHERE id = ?", (content["topic_id"],)).fetchone()
-        topic = dict(trow) if trow else {}
+        content = _review_input(con, content_id)
 
     brief = json.loads(content["brief_json"]) if content.get("brief_json") else {}
     script_md = content.get("script_md") or ""
@@ -65,8 +71,8 @@ def check(content_id: str, tool: str | None = None, task_id: str = "", db=None) 
     platform_spec = platforms_cfg.get(platform, {})
 
     rule_hits = _deterministic_rule_check(script_md, brief, platform_spec, bans_cfg)
-    risk_level = str(topic.get("risk_level") or "low").lower()
-    combined_lower = f"{script_md} {topic.get('title', '')} {topic.get('claim', '')}".lower()
+    risk_level = str(content["risk_level"] or "low").lower()
+    combined_lower = f"{script_md} {content['title'] or ''} {content['claim'] or ''}".lower()
     for term in bans_cfg.get("require_human_review", []):
         for token in str(term).split("/"):
             t = token.strip().lower()
@@ -97,9 +103,15 @@ def check(content_id: str, tool: str | None = None, task_id: str = "", db=None) 
         db=db,
     )
 
-    ai_passed = bool(res.data.get("passed", False))
-    passed = ai_passed and (len(rule_hits) == 0)
-    issues = list(dict.fromkeys([*rule_hits, *res.data.get("issues", [])]))
+    ai_passed = res.data.get("passed")
+    ai_issues = res.data.get("issues")
+    if not isinstance(ai_passed, bool):
+        rule_hits.append("质检结果缺少布尔值 passed，请人工复核")
+    if not isinstance(ai_issues, list) or not all(isinstance(i, str) for i in ai_issues):
+        rule_hits.append("质检结果的 issues 必须是字符串列表，请人工复核")
+        ai_issues = []
+    issues = list(dict.fromkeys([*rule_hits, *ai_issues]))
+    passed = ai_passed is True and not issues
 
     gate = gates.evaluate(risk_level=risk_level, qc_passed=passed, seed_key=content_id)
     qc_report = {
@@ -113,6 +125,10 @@ def check(content_id: str, tool: str | None = None, task_id: str = "", db=None) 
     content_status = "approved" if not gate["require_human"] else "in_review"
 
     with session(db) as con:
+        # 模型调用期间不占写锁。回写前在同一个短事务里核对稿件和选题。
+        con.execute("BEGIN IMMEDIATE")
+        if _review_input(con, content_id) != content:
+            raise ValueError("质检期间稿件或选题已变更，未写入旧结论，请重新质检。")
         con.execute(
             "UPDATE contents SET qc_report_json=?, qc_by=?, qc_at=?, gate_decision=?, status=? WHERE id=?",
             (

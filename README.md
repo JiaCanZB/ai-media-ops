@@ -14,10 +14,12 @@ AI 自媒体运营系统的**可运行中枢**。
 | 状态 | v0.0.6 的范围 |
 |---|---|
 | 已实现 | 选题打分、脚本初稿、机器质检与人工审核闸门、复盘报告、规则迭代提案；中枢支持任务队列、重试、暂停与恢复；三层五组离线工作流，可复跑版本绑定、限次返工、转人工；保留两组兼容演示和 Laya/Jev 离线判断。 |
-| 人工执行 | 选题与内容终审、媒体制作与跨平台适配、平台后台发布、提供或录入真实运营数据；规则提案获人工批准后才生效。 |
+| 人工执行 | 选题与内容终审、媒体制作与跨平台适配、平台后台发布、提供或录入真实运营数据。提案批准后仍需人工更新规则或提示词。 |
 | 规划中 | 自动采集、素材生成与剪辑编排、平台直连发布与指标自动回传。适配规则覆盖七个平台，不代表已接通七个平台。 |
 
 质检闸门只判断内容能否进入人工打包和发布流程、是否还需复核。当前没有自动打包或发布入口。知识库的完整流程包含尚未接入的环节。
+
+本版可直接验证[五组返工与验收](#v006五个执行组与返工闭环)和[普通脚本重新质检](#脚本重写与重新质检)。两条路径的记录分开保存。
 
 ## 判断决策层：Laya / Jev（v0.0.4 设计补充）
 
@@ -71,11 +73,33 @@ env -i PATH="$PATH" HOME="$HOME" python3 -m unittest discover -s tests -v
 
 ```bash
 env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli workflow-demo --scenario rework
+env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli workflow-demo --scenario invalid-audit
 ```
 
-场景：`normal` 正常交付、`rework` 修订后通过、`rework-exhausted` 超限、`high-risk` 拒绝且高风险、`stale-audit` 拦截旧审核、`missing-audit` 缺审核转人工、`missing-evidence` 缺证停止。用 `--max-reworks 0` 关闭自动返工；用 `--workers creative=1` 配置人数，支持重复指定不同组。沿用 `--decision-backend laya|jev`、`--decision-case` 的离线判断选项；模型只建议是否交审核。
+| 默认场景 | 预期结果 |
+|---|---|
+| `normal`、`rework` | 分别在第 1、2 版进入 `awaiting_manual_packaging`，等待人工打包 |
+| `rework-exhausted`、`high-risk` | 转人工，原因分别为 `rework_limit`、`risk_requires_human` |
+| `stale-audit`、`missing-audit` | 转人工，原因为 `missing_or_stale_audit`。验收单用 `audit_state` 区分 `stale` 和 `missing` |
+| `invalid-audit` | 引用匹配，但闸门同时要求人工复核和允许打包。转人工，原因为 `audit_gate_mismatch` |
+| `missing-evidence` | 创意派工前停止，原因为 `missing_evidence`，转人工 |
 
-每次运行将带版本和 SHA-256 摘要的产物、交接、状态写入独立 `workflow_trace.json` 和 SQLite。样本是虚构裸石，不联网或生成媒体，不调用真实模型、不发布。工作流只在离线入口运行，生产调度器不运行这些演示任务。
+每次运行在 `data/demos/workflow-*/` 新建两个文件。终端输出的 `audit` 和 `database` 分别指向这两个文件。
+
+- `workflow_trace.json` 保存最终状态、每版产物及 SHA-256 摘要、交接与裁决。转人工时顶层 `status` 为 `awaiting_human`，在 `events` 里找 `kind=escalate` 的 `issue` 和 `task_id`。
+- `workflow.db` 保存执行任务和人工待审任务。按上述编号查 `tasks.id`，应看到 `state=awaiting_review` 和对应的 `error`。普通执行器不会领取此任务。具体查询见[知识库验收表](https://github.com/JiaCanZB/ai-media-automation/blob/main/10-execution-plan.md#五组工作流验收)。
+
+`--max-reworks` 可设 0–10，默认 1，`rework-exhausted` 默认 2。设为 0 时不返工，`stale-audit` 会提前触发返工上限。可重复指定不同组的人数，例如 `--workers creative=1 --workers audit=1`。使用 `--decision-case` 时需同时指定 `--decision-backend laya` 或 `jev`，只模拟是否交审核。
+
+样本为虚构裸石，主备工具均须设为 `mock`，不能配置密钥或 Webhook。演示不联网、不生成媒体、不发布，也不接入生产调度器。重跑会另建项目，无法恢复原待审任务。
+
+## 脚本重写与重新质检
+
+普通 `write` 和 `qc` 使用工作库的 `contents` 表。对同一条内容再次写稿时，按以下顺序核对。
+
+1. `write` 成功后状态回到 `in_review`，同时清空 `qc_report_json`、`qc_by`、`qc_at` 和 `gate_decision`。工具返回空白或非文本正文时保留原稿和原记录。
+2. `qc` 要求模型返回布尔值 `passed` 和字符串数组 `issues`。只有 `true`、空问题列表且硬规则通过才算质检合格。字符串 `"false"`、字段缺失或结论与问题列表冲突均会被拦截。非阻断建议写入 `suggestions`。
+3. 质检回写前再次核对脚本、Brief、平台及选题等字段。如输入已变更，旧结论不会写入。核对新稿后重新运行 `python3 -m app.cli qc --content "$CONTENT_ID"`，其中 `CONTENT_ID` 为当前内容编号。最终仍按闸门决定是否需要人审。
 
 ## v0.0.5 兼容入口：三层、两组 Agent
 
@@ -146,7 +170,7 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 | Mock | `app/tools/mock.py` | 离线确定性工具：保证无密钥也能完整跑通与最终兜底 |
 | 工具路由 | `app/tools/hub_router.py` | 负责单选切换、预算/熔断时平级互备降级、`compare` 多工具赛马及 `traces` 全链路追踪 |
 
-> 注：所有规则与提示词迭代（`learn` 环节）无论由 GrokBot、Muse 还是 DeepSeek 产出，都永远只是**提案**，必须人工批准后才写入正式规则（`learnings` 表 + `data/exports/proposals.md`）。原 `app/engines/` 目录保留为向后兼容转发层。
+> `learn` 将规则与提示词提案写入 `learnings`，工作库默认导出到 `data/exports/proposals.md`。`approve` 只登记批准，规则和提示词仍需人工核验并更新。不同数据库的编号会重复，请勿用演示库提案编号审批工作库。原 `app/engines/` 目录保留为向后兼容转发层。
 
 ---
 
@@ -155,8 +179,10 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 复制 `.env.example` 为 `.env` 后按需填写一套或多套工具：
 
 ```bash
-OPS_TOOL=deepseek          # mock | grokbot | muse | deepseek（主驱动工具）
-OPS_FALLBACK_TOOL=grokbot  # 主工具超预算或熔断时自动切到的备用工具
+# 可选 mock、grokbot、muse、deepseek。注释单独成行，避免被读成配置值。
+OPS_TOOL=deepseek
+# 主工具不可用时尝试的备用工具
+OPS_FALLBACK_TOOL=grokbot
 
 # 工具 1：GrokBot
 GROKBOT_BASE_URL=https://api.x.ai/v1
@@ -224,13 +250,14 @@ ai-media-ops/
 ├── app/
 │   ├── config.py  db.py  notify.py  cli.py
 │   ├── hub/       state.py tasks.py heal.py health.py gates.py runner.py scheduler.py
+│   │              group_workflow.py project_agents.py decisions.py
 │   ├── tools/     base.py mock.py grokbot.py muse.py deepseek.py hub_router.py
 │   ├── engines/   （向后兼容转发至 app/tools/）
 │   ├── agents/    scorer.py writer.py qc.py analyst.py learner.py
 │   ├── prompts/   writer_v1.md scorer_v1.md qc_v1.md learner_v1.md
 │   └── rules/     scoring_weights.json bans.json platforms.json
 ├── data/          ops.db  exports/  assets/
-├── tests/         test_smoke.py
+├── tests/         test_smoke.py test_group_workflow.py test_project_agents.py test_decisions.py
 ├── VERSION  CHANGELOG.md  .env.example  .gitignore  requirements.txt
 └── README.md
 ```
