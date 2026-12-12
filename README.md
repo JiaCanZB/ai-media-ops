@@ -1,6 +1,6 @@
-# ai-media-ops（v0.0.6）
+# ai-media-ops（v0.0.7）
 
-> 当前版本：`v0.0.6` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
+> 当前版本：`v0.0.7` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
 
 AI 自媒体运营系统的**可运行中枢**。
 
@@ -11,7 +11,7 @@ AI 自媒体运营系统的**可运行中枢**。
 
 ## 当前实现范围
 
-| 状态 | v0.0.6 的范围 |
+| 状态 | v0.0.7 的范围 |
 |---|---|
 | 已实现 | 选题打分、写稿、质检、复盘与规则提案。三层五组离线演示支持 Super-Agent 裁决、限次返工、补审、隔离与紧急升级。保留两组演示与 Laya/Jev 模拟判断。 |
 | 人工参与 | 下达任务、接收结果、处理万分紧急的事件。对外发布仍由人掌握，验收不触发发布。 |
