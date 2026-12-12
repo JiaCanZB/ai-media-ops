@@ -133,6 +133,45 @@ class GroupWorkflowTests(unittest.TestCase):
         self.assert_manual(result, "missing_or_stale_audit")
         self.assertEqual(self.artifacts(result, "acceptance")[0]["body"]["audit_state"], "missing")
 
+    def test_matched_audit_cannot_override_a_contradictory_gate(self):
+        result = self.run_case("invalid-audit")
+        self.assert_manual(result, "audit_gate_mismatch")
+        [record] = self.artifacts(result, "acceptance")
+        self.assertTrue(record["body"]["matched"])
+        self.assertEqual(record["body"]["audit_state"], "matched")
+        self.assertEqual(result["reworks"], 0)
+
+    def test_incomplete_report_reaches_manual_queue_without_key_error(self):
+        def incomplete(workflow, draft, brief, evidence):
+            return workflow.issue_artifact("audit", 1, {}, draft,
+                                           evidence=tuple(draft.export()["evidence_refs"]))
+
+        with patch.object(gw.Workflow, "audit", incomplete):
+            result = self.run_case("normal")
+        self.assert_manual(result, "audit_gate_mismatch")
+        self.assertEqual(self.artifacts(result, "acceptance")[0]["body"]["findings"], [])
+
+    def test_review_checks_evidence_and_strict_boolean_flags(self):
+        draft = gw.make_artifact("p", "draft", 1, {"risk": "low"}, evidence=("A",))
+
+        def route(body, evidence=("A",)):
+            report = gw.make_artifact("p", "audit", 1, body, parents=(draft.ref,), evidence=evidence)
+            return gw.route_acceptance(draft, report, 0, 1, matched=True)
+
+        gate = gw.gates.evaluate("low", True)
+        body = {"verdict": "pass", "risk": "low", "hard_manual": False, "gate": gate, "findings": []}
+        self.assertEqual(route(body, ("B",)), "missing_or_stale_audit")
+        for change in ({"findings": None}, {"gate": None}, {"hard_manual": 0},
+                       {"gate": {**gate, "qc_passed": False}}, {"gate": {**gate, "auto_publish": True}}):
+            with self.subTest(change=change):
+                self.assertEqual(route({**body, **change}), "audit_gate_mismatch")
+        reject = {**body, "gate": gw.gates.evaluate("low", False), "verdict": "reject"}
+        finding = {"code": "ASSET_MISMATCH", "action": "换图", "recoverable": True, "evidence_refs": ["A"]}
+        self.assertEqual(route({**reject, "findings": [finding]}), "rework")
+        for change in ({"recoverable": "false"}, {"evidence_refs": []}, {"action": ""}, {"code": None}):
+            with self.subTest(change=change):
+                self.assertEqual(route({**reject, "findings": [{**finding, **change}]}), "audit_requires_human")
+
     def test_old_pass_missing_cross_project_and_wrong_digest_are_not_approval(self):
         v1 = gw.make_artifact("p", "draft", 1, {"risk": "low", "text": "旧版"})
         v2 = gw.make_artifact("p", "draft", 2, {"risk": "low", "text": "新版"})

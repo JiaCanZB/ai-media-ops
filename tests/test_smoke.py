@@ -143,6 +143,62 @@ class HubAndPipelineTests(unittest.TestCase):
         self.assertFalse(qc_res["passed"])
         self.assertEqual(qc_res["gate"]["decision"], "blocked")
 
+    def test_rewrite_invalidates_review_only_after_success(self) -> None:
+        self._seed_pair()
+        writer.write_script("C-1", db=self.db_path)
+        self.assertEqual(qc.check("C-1", db=self.db_path)["status"], "approved")
+
+        def snapshot():
+            with db.session(self.db_path) as con:
+                return tuple(con.execute(
+                    "SELECT script_md, status, qc_report_json, qc_by, qc_at, gate_decision "
+                    "FROM contents WHERE id='C-1'"
+                ).fetchone())
+
+        original = snapshot()
+        for invalid in (None, "  ", {}):
+            result = tool_base.ToolResult({"script_md": invalid}, "", "mock", "test")
+            with patch.object(hub_router, "run_step", return_value=result), self.assertRaises(ValueError):
+                writer.write_script("C-1", db=self.db_path)
+            self.assertEqual(snapshot(), original)
+        writer.write_script("C-1", db=self.db_path)
+        self.assertEqual(snapshot()[1:], ("in_review", None, None, None, None))
+        self.assertEqual(qc.check("C-1", db=self.db_path)["status"], "approved")
+
+    def test_late_qc_does_not_approve_changed_input(self) -> None:
+        self._seed_pair()
+        writer.write_script("C-1", db=self.db_path)
+        for update in ("UPDATE contents SET script_md='新稿，请评论'",
+                       "UPDATE contents SET brief_json='{}'",
+                       "UPDATE contents SET platform='x'",
+                       "UPDATE topics SET risk_level='high'"):
+            def late_response(*args, **kwargs):
+                with db.session(self.db_path) as con:
+                    con.execute(update)
+                return tool_base.ToolResult({"passed": True, "issues": []}, "", "mock", "test")
+
+            with self.subTest(update=update), patch.object(hub_router, "run_step", side_effect=late_response):
+                with self.assertRaisesRegex(ValueError, "重新质检"):
+                    qc.check("C-1", db=self.db_path)
+                with db.session(self.db_path) as con:
+                    row = con.execute("SELECT status, gate_decision, qc_report_json FROM contents").fetchone()
+                    self.assertEqual(tuple(row), ("in_review", None, None))
+        self.assertEqual(qc.check("C-1", db=self.db_path)["gate"]["decision"], "manual_review")
+
+    def test_qc_rejects_ambiguous_model_responses(self) -> None:
+        self._seed_pair()
+        writer.write_script("C-1", db=self.db_path)
+        for payload in ({"passed": "false", "issues": []}, {"passed": 1, "issues": []},
+                        {"issues": []}, {"passed": True}, {"passed": True, "issues": None},
+                        {"passed": True, "issues": [{}]}, {"passed": True, "issues": ["缺证据"]}):
+            response = tool_base.ToolResult(payload, "", "mock", "test")
+            with self.subTest(payload=payload), patch.object(hub_router, "run_step", return_value=response):
+                result = qc.check("C-1", db=self.db_path)
+                self.assertFalse(result["passed"])
+                self.assertTrue(result["issues"])
+                self.assertEqual(result["gate"]["decision"], "blocked")
+                self.assertEqual(result["status"], "in_review")
+
     def test_cli_demo_runs_are_isolated(self) -> None:
         demo_dir = self.root / "demos"
         with patch.object(cli, "DEMO_DIR", demo_dir), redirect_stdout(io.StringIO()) as output:
@@ -159,7 +215,9 @@ class HubAndPipelineTests(unittest.TestCase):
                 self.assertEqual(con.execute("SELECT COUNT(*) FROM learnings").fetchone()[0], 2)
             self.assertEqual(tasks.stats(db=run / "demo.db"), {S.DONE: 3})
             self.assertTrue((run / "weekly_report.md").is_file())
-            self.assertTrue((run / "proposals.md").is_file())
+            proposals = (run / "proposals.md").read_text(encoding="utf-8")
+            self.assertIn("请勿用演示库的编号", proposals)
+            self.assertNotIn("approve --id", proposals)
         with db.session(self.db_path) as con:
             self.assertEqual(con.execute("SELECT COUNT(*) FROM metrics").fetchone()[0], 0)
 
