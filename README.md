@@ -1,6 +1,6 @@
-# ai-media-ops（v0.0.5）
+# ai-media-ops（v0.0.6）
 
-> 当前版本：`v0.0.5` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
+> 当前版本：`v0.0.6` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
 
 AI 自媒体运营系统的**可运行中枢**。
 
@@ -11,9 +11,9 @@ AI 自媒体运营系统的**可运行中枢**。
 
 ## 当前实现范围
 
-| 状态 | v0.0.5 的范围 |
+| 状态 | v0.0.6 的范围 |
 |---|---|
-| 已实现 | 选题打分、脚本初稿、机器质检与人工审核闸门、复盘报告、规则迭代提案；中枢支持任务队列、重试、暂停与恢复；新增两组的三层离线演示及第二层 Laya/Jev 判断与故障切换模拟。 |
+| 已实现 | 选题打分、脚本初稿、机器质检与人工审核闸门、复盘报告、规则迭代提案；中枢支持任务队列、重试、暂停与恢复；三层五组离线工作流，可复跑版本绑定、限次返工、转人工；保留两组兼容演示和 Laya/Jev 离线判断。 |
 | 人工执行 | 选题与内容终审、媒体制作与跨平台适配、平台后台发布、提供或录入真实运营数据；规则提案获人工批准后才生效。 |
 | 规划中 | 自动采集、素材生成与剪辑编排、平台直连发布与指标自动回传。适配规则覆盖七个平台，不代表已接通七个平台。 |
 
@@ -63,7 +63,21 @@ env -i PATH="$PATH" HOME="$HOME" python3 -m unittest discover -s tests -v
 
 ---
 
-## v0.0.5：三层 Agent 与横向项目组
+## v0.0.6：五个执行组与返工闭环
+
+每组有 1 个传输 Agent（第二层）和 1–2 个可配置的执行 Agent（第三层），Super-Agent 仍在最高层。数据 → 创意 → 制作 → 审核 → 验收；验收通过由传输 Agent 上交 Super-Agent，待人工打包。可修问题带证据退回创意，再制作、再审核，不能沿用旧报告。达到返工上限、高风险或版本不匹配时，登记人工待审。
+
+在无 `.env` 的干净检出运行：
+
+```bash
+env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli workflow-demo --scenario rework
+```
+
+场景：`normal` 正常交付、`rework` 修订后通过、`rework-exhausted` 超限、`high-risk` 拒绝且高风险、`stale-audit` 拦截旧审核、`missing-audit` 缺审核转人工、`missing-evidence` 缺证停止。用 `--max-reworks 0` 关闭自动返工；用 `--workers creative=1` 配置人数，支持重复指定不同组。沿用 `--decision-backend laya|jev`、`--decision-case` 的离线判断选项；模型只建议是否交审核。
+
+每次运行将带版本和 SHA-256 摘要的产物、交接、状态写入独立 `workflow_trace.json` 和 SQLite。样本是虚构裸石，不联网或生成媒体，不调用真实模型、不发布。工作流只在离线入口运行，生产调度器不运行这些演示任务。
+
+## v0.0.5 兼容入口：三层、两组 Agent
 
 ```text
 最高层   Super-Agent                 定目标、授权、裁决

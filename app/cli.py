@@ -11,7 +11,7 @@ from tempfile import mkdtemp
 from app import db
 from app.agents import analyst, learner, qc, scorer, writer
 from app.config import DATA_DIR
-from app.hub import decisions, heal, health, project_agents, tasks
+from app.hub import decisions, group_workflow, heal, health, project_agents, tasks
 from app.hub import state as S
 from app.hub.runner import drain_queue
 from app.hub.scheduler import default_scheduler
@@ -235,6 +235,25 @@ def cmd_demo(args) -> None:
     print(f"\n演示完成：数据库、周报和提案保存在 {run_dir}。")
 
 
+def cmd_workflow_demo(args) -> None:
+    try:
+        result = group_workflow.run_workflow(
+            args.scenario, max_reworks=args.max_reworks,
+            worker_counts=dict(args.workers), decision_backend=args.decision_backend,
+            decision_case=args.decision_case,
+        )
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    _print("五组离线工作流", result)
+
+
+def workflow_workers(value: str) -> tuple[str, int]:
+    group, _, count = value.partition("=")
+    if group not in group_workflow.ROLES or count not in ("1", "2"):
+        raise argparse.ArgumentTypeError("请提供 组名=执行人数，例如 creative=1")
+    return group, int(count)
+
+
 def cmd_project_demo(args) -> None:
     try:
         result = project_agents.run_project_demo(
@@ -321,6 +340,14 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--decision-case", choices=decisions.CASES,
                    help="模拟故障或人工判定（默认 ok）")
     s.set_defaults(fn=cmd_project_demo)
+    s = sub.add_parser("workflow-demo", help="五组内容、复审与验收离线演示")
+    s.add_argument("--scenario", choices=group_workflow.SCENARIOS, default="normal")
+    s.add_argument("--max-reworks", type=int, help="最多自动返工次数，0–10")
+    s.add_argument("--workers", action="append", type=workflow_workers, default=[],
+                   metavar="GROUP=N", help="可重复使用；组名 data/creative/production/audit/acceptance")
+    s.add_argument("--decision-backend", choices=decisions.BACKENDS)
+    s.add_argument("--decision-case", choices=decisions.CASES)
+    s.set_defaults(fn=cmd_workflow_demo)
     return p
 
 
