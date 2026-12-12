@@ -13,7 +13,8 @@ from app.config import DATA_DIR
 from app.hub import decisions, gates, project_agents, state as S, tasks
 
 DEMO_DIR = DATA_DIR / "demos"
-SCENARIOS = ("normal", "rework", "rework-exhausted", "high-risk", "stale-audit", "missing-evidence")
+SCENARIOS = ("normal", "rework", "rework-exhausted", "high-risk", "stale-audit",
+             "missing-audit", "missing-evidence")
 ROLES = {
     "data": ("find_sources", "analyze_evidence"),
     "creative": ("plan_brief", "verify_brief"),
@@ -331,17 +332,21 @@ class Workflow:
         findings = self.work("audit", "inspect_draft", revision, inspect)
         return self.work("audit", "write_report", revision, lambda: report(findings))
 
-    def accept(self, draft: Artifact, report: Artifact) -> tuple[str, Artifact]:
+    def accept(self, draft: Artifact, report: Artifact | None) -> tuple[str, Artifact]:
         revision = draft.ref.revision
         matched = self.work("acceptance", "bind_review", revision, lambda: bound_review(draft, report))
 
         def decide() -> tuple[str, Artifact]:
             outcome = route_acceptance(draft, report, self.reworks, self.max_reworks, matched=matched)
-            summary = {"outcome": outcome, "draft": draft.ref.as_dict(), "audit": report.ref.as_dict(),
-                       "findings": report.body["findings"], "matched": matched,
+            audit_state = "missing" if report is None else ("matched" if matched else "stale")
+            summary = {"outcome": outcome, "draft": draft.ref.as_dict(),
+                       "audit": report.ref.as_dict() if report else None,
+                       "findings": report.body["findings"] if report and matched else [],
+                       "matched": matched, "audit_state": audit_state,
                        "reworks": self.reworks, "auto_publish": False}
             kind = "rework" if outcome == "rework" else "acceptance"
-            record = self.issue_artifact(kind, revision, summary, draft, report,
+            parents = (draft, report) if report is not None else (draft,)
+            record = self.issue_artifact(kind, revision, summary, *parents,
                                          evidence=tuple(draft.export()["evidence_refs"]))
             return outcome, record
 
@@ -361,11 +366,16 @@ class Workflow:
                 draft = self.production(brief, revision)
                 self.optional_decision(draft)
                 self.transfer("production", "audit", draft)
-                current_report = self.audit(draft, brief, evidence)
+                current_report = (None if self.scenario == "missing-audit"
+                                  else self.audit(draft, brief, evidence))
                 presented = self.artifacts[("audit", 1)] if (
                     self.scenario == "stale-audit" and revision == 2
                 ) else current_report
-                self.transfer("audit", "acceptance", presented)
+                if presented is None:
+                    self.trace.record("audit_missing", self.address("audit"), self.address("acceptance"),
+                                      draft=draft.ref.as_dict())
+                else:
+                    self.transfer("audit", "acceptance", presented)
                 outcome, record = self.accept(draft, presented)
                 if outcome == "accepted":
                     self.transfer("acceptance", "super", record)

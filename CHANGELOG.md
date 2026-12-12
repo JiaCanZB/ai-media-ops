@@ -12,6 +12,8 @@ All notable changes to `ai-media-ops` will be documented in this file.
 ### Fixed
 - 修正旧两组演示补证重写后，交接、质检和上交追踪仍标旧版本的问题。
 
+- 缺失审核报告时登记人工待审，不误交接、不抛出空值异常；增加离线回归。
+
 ## [0.0.5] - 2026-12-09
 
 ### Added

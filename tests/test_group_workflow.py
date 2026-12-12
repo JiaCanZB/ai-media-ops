@@ -113,6 +113,25 @@ class GroupWorkflowTests(unittest.TestCase):
         self.assertEqual(record["body"]["draft"]["revision"], 2)
         self.assertEqual(record["body"]["audit"]["revision"], 1)
         self.assertFalse(record["body"]["matched"])
+        self.assertEqual(record["body"]["audit_state"], "stale")
+        self.assertEqual(record["body"]["findings"], [])
+
+    def test_missing_audit_registers_a_manual_hold_without_a_fake_handoff(self):
+        result = self.run_case("missing-audit")
+        self.assert_manual(result, "missing_or_stale_audit")
+        self.assertNotIn(("audit", "acceptance", "audit"), self.handoffs(result))
+        [missing] = self.events(result, "audit_missing")
+        [record] = self.artifacts(result, "acceptance")
+        self.assertEqual(record["body"]["audit_state"], "missing")
+        self.assertIsNone(record["body"]["audit"])
+        self.assertEqual(record["body"]["findings"], [])
+        self.assertEqual(record["parent_refs"], [missing["draft"]])
+
+    def test_audit_stage_returning_no_report_also_holds(self):
+        with patch.object(gw.Workflow, "audit", return_value=None):
+            result = self.run_case("normal")
+        self.assert_manual(result, "missing_or_stale_audit")
+        self.assertEqual(self.artifacts(result, "acceptance")[0]["body"]["audit_state"], "missing")
 
     def test_old_pass_missing_cross_project_and_wrong_digest_are_not_approval(self):
         v1 = gw.make_artifact("p", "draft", 1, {"risk": "low", "text": "旧版"})

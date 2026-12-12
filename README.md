@@ -73,7 +73,7 @@ env -i PATH="$PATH" HOME="$HOME" python3 -m unittest discover -s tests -v
 env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli workflow-demo --scenario rework
 ```
 
-场景：`normal` 正常交付、`rework` 修订后通过、`rework-exhausted` 超限、`high-risk` 拒绝且高风险、`stale-audit` 拦截旧审核、`missing-evidence` 缺证停止。用 `--max-reworks 0` 关闭自动返工；用 `--workers creative=1` 配置人数，支持重复指定不同组。沿用 `--decision-backend laya|jev`、`--decision-case` 的离线判断选项；模型只建议是否交审核。
+场景：`normal` 正常交付、`rework` 修订后通过、`rework-exhausted` 超限、`high-risk` 拒绝且高风险、`stale-audit` 拦截旧审核、`missing-audit` 缺审核转人工、`missing-evidence` 缺证停止。用 `--max-reworks 0` 关闭自动返工；用 `--workers creative=1` 配置人数，支持重复指定不同组。沿用 `--decision-backend laya|jev`、`--decision-case` 的离线判断选项；模型只建议是否交审核。
 
 每次运行将带版本和 SHA-256 摘要的产物、交接、状态写入独立 `workflow_trace.json` 和 SQLite。样本是虚构裸石，不联网或生成媒体，不调用真实模型、不发布。工作流只在离线入口运行，生产调度器不运行这些演示任务。
 
