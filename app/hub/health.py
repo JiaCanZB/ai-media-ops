@@ -54,14 +54,14 @@ def report(db=None) -> dict:
     if not data["budget"]["ok"]:
         issues.append("日预算已超限")
     if data["dead_letters"]:
-        issues.append(f"存在 {data['dead_letters']} 个死信任务待人工处理")
+        issues.append(f"存在 {data['dead_letters']} 个死信任务，已停止重试")
     data["issues"] = issues
     data["healthy"] = not issues
     return data
 
 
 def guard(db=None) -> list[str]:
-    """自动保护与 Watchdog 巡检：先恢复僵死任务，指标异常时暂停系统，等待人工确认。"""
+    """自动保护与 Watchdog 巡检：先恢复僵死任务，指标异常时保护性暂停。"""
     tasks.recover_stalled(db=db)
     reasons = []
     if failure_rate(db) > SETTINGS.failure_rate_threshold:

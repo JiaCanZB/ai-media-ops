@@ -61,7 +61,7 @@ class MockTool(BaseHubTool):
                     t = token.strip().lower()
                     if t and t in joined:
                         risk_level = "high"
-                        risk_reason = f"命中人工复核类目：{t}"
+                        risk_reason = f"命中高风险类目：{t}"
                         break
         return {
             "scores": scores,
@@ -205,7 +205,7 @@ class MockTool(BaseHubTool):
             "ai_taste_score": 2 if passed else 6,
             "issues": issues,
             "suggestions": [] if passed else ["清理命中禁用词并补全结尾单点 CTA"],
-            "fact_check_note": "本地离线模式未执行联网查证，高风险事实请人工核验来源",
+            "fact_check_note": "本地离线模式未执行联网查证，高风险稿件由中枢隔离",
         }
 
     def _report(self, ctx: dict) -> dict:

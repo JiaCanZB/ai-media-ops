@@ -31,7 +31,7 @@ class OfflineDecisionTests(unittest.TestCase):
             with self.subTest(backend=backend):
                 result, attempts = self.run_case(backend)
                 self.assertEqual(attempts, [(backend, "ok")])
-                self.assertEqual(result["status"], "awaiting_manual_packaging")
+                self.assertEqual(result["status"], "ready_for_acceptance")
 
     def test_switch_once_in_both_directions_on_technical_failure(self):
         for main, backup in (("laya", "jev"), ("jev", "laya")):
@@ -40,9 +40,9 @@ class OfflineDecisionTests(unittest.TestCase):
                 with self.subTest(main=main, case=case):
                     result, attempts = self.run_case(main, case)
                     self.assertEqual(attempts, [(main, status), (backup, "ok")])
-                    self.assertEqual(result["status"], "awaiting_manual_packaging")
+                    self.assertEqual(result["status"], "ready_for_acceptance")
 
-    def test_manual_hold_is_persisted_and_not_claimable(self):
+    def test_decision_escalation_goes_to_super_then_qc(self):
         cases = (
             ("both-unavailable", "backends_failed", [("laya", "unavailable"), ("jev", "unavailable")]),
             ("uncertain", "uncertain", [("laya", "uncertain")]),
@@ -52,29 +52,24 @@ class OfflineDecisionTests(unittest.TestCase):
             with self.subTest(case=case):
                 result, attempts = self.run_case("laya", case)
                 self.assertEqual(attempts, expected)
-                self.assertEqual(result["status"], "awaiting_human")
-                self.assertFalse({"handoff", "handover_up"} & {e["kind"] for e in result["events"]})
-                escalations = [e for e in result["events"] if e["kind"] == "escalate"]
-                self.assertEqual(len(escalations), 1)
-                with db.session(result["database"]) as con:
-                    rows = con.execute("SELECT id, state, error FROM tasks WHERE step='decision_review'").fetchall()
-                    self.assertEqual([tuple(row) for row in rows],
-                                     [(escalations[0]["task_id"], state.AWAITING_REVIEW, reason)])
-                self.assertEqual(tasks.claim(db=result["database"]), [])
+                self.assertEqual(result["status"], "ready_for_acceptance")
+                [decision] = [e for e in result["events"] if e["kind"] == "super_decision"]
+                self.assertEqual((decision["issue"], decision["decision"]), (reason, "route_to_qc"))
+                self.assertEqual(tasks.stats(db=result["database"]), {state.DONE: 2})
 
-    def test_high_risk_still_waits_for_human_after_fallback(self):
+    def test_high_risk_isolated_after_fallback(self):
         result, attempts = self.run_case("jev", "primary-unavailable", "high-risk")
         self.assertEqual(attempts, [("jev", "unavailable"), ("laya", "ok")])
-        self.assertEqual(result["status"], "awaiting_human")
+        self.assertEqual(result["status"], state.SUPER_BLOCKED)
         self.assertNotIn("handover_up", {e["kind"] for e in result["events"]})
         with db.session(result["database"]) as con:
             row = con.execute("SELECT state FROM tasks WHERE step='qc'").fetchone()
-            self.assertEqual(row["state"], state.AWAITING_REVIEW)
+            self.assertEqual(row["state"], state.SUPER_BLOCKED)
 
     def test_missing_evidence_never_asks_a_model(self):
         primary, fallback = Mock(), Mock()
         result = decisions.DecisionRouter(primary, fallback).evaluate(decisions.HandoffContext(False))
-        self.assertEqual((result.action, result.reason), ("human_review", "insufficient_evidence"))
+        self.assertEqual((result.action, result.reason), ("super_review", "insufficient_evidence"))
         primary.evaluate.assert_not_called()
         fallback.evaluate.assert_not_called()
 
@@ -83,7 +78,7 @@ class OfflineDecisionTests(unittest.TestCase):
         seq = next(e["seq"] for e in result["events"] if e["kind"] == "decision_attempt")
         self.assertTrue(any(e["kind"] == "worker_result" and e.get("step") == "verify_evidence"
                             and e["seq"] < seq for e in result["events"]))
-        self.assertEqual(result["status"], "awaiting_manual_packaging")
+        self.assertEqual(result["status"], "ready_for_acceptance")
 
     def test_explicit_case_requires_backend(self):
         with self.assertRaises(ValueError):

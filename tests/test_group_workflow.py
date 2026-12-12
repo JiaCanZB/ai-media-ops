@@ -22,6 +22,9 @@ class GroupWorkflowTests(unittest.TestCase):
         result = gw.run_workflow(scenario, **kwargs)
         self.assertEqual(result, json.loads(Path(result["audit"]).read_text()))
         self.assertFalse(result["auto_publish"])
+        emergency = scenario == "emergency"
+        self.assertEqual(result["human_intervention"], emergency)
+        self.assertEqual(tasks.stats(db=result["database"]).get(state.AWAITING_REVIEW, 0), int(emergency))
         return result
 
     def artifacts(self, result, kind):
@@ -34,19 +37,43 @@ class GroupWorkflowTests(unittest.TestCase):
         return [(e["sender"].split(".")[0], e["receiver"].split(".")[0], e["artifact"]["artifact_id"])
                 for e in self.events(result, "handoff")]
 
-    def assert_manual(self, result, reason):
-        self.assertEqual(result["status"], "awaiting_human")
+    def assert_isolated(self, result, reason):
+        self.assertEqual(result["status"], state.SUPER_BLOCKED)
         self.assertNotIn(("acceptance", "super", "acceptance"), self.handoffs(result))
-        [escalation] = self.events(result, "escalate")
-        self.assertEqual(escalation["issue"], reason)
+        [event] = self.events(result, "isolated")
+        self.assertEqual(event["issue"], reason)
+        self.assertEqual(self.events(result, "super_decision")[-1]["decision"], "isolate")
         with db.session(result["database"]) as con:
-            task = con.execute("SELECT state,error FROM tasks WHERE id=?", (escalation["task_id"],)).fetchone()
-            self.assertEqual(tuple(task), (state.AWAITING_REVIEW, reason))
+            task = con.execute("SELECT state,error FROM tasks WHERE id=?", (event["task_id"],)).fetchone()
+            self.assertEqual(tuple(task), (state.SUPER_BLOCKED, reason))
         self.assertEqual(tasks.claim(db=result["database"]), [])
+
+    def test_emergency_stops_before_work_and_records_one_human_task(self):
+        result = self.run_case("emergency", decision_backend="jev", decision_case="uncertain")
+        self.assertEqual(result["status"], "awaiting_human")
+        self.assertFalse(result["artifacts"])
+        self.assertFalse(self.events(result, "decision_attempt"))
+        [decision] = self.events(result, "super_decision")
+        self.assertEqual((decision["receiver"], decision["decision"]), ("human", "stop_and_alert"))
+        self.assertEqual(tasks.claim(db=result["database"]), [])
+
+    def test_only_confirmed_uncontained_incident_needing_immediate_help_can_interrupt(self):
+        top = project_agents.SuperAgent(project_agents.ProjectTrace("p"))
+        database = db.init_db(gw.DEMO_DIR / "incident.db")
+        facts = dict(confirmed=True, ongoing=True, contained=False, needs_immediate_action=True)
+        for change in ({"confirmed": False}, {"confirmed": "true"}, {"ongoing": False},
+                       {"contained": True}, {"needs_immediate_action": False}):
+            with self.subTest(change=change):
+                self.assertEqual(top.handle_incident(database, "incident-1", **{**facts, **change}),
+                                 state.SUPER_BLOCKED)
+        self.assertEqual(tasks.stats(db=database), {})
+        for _ in range(2):
+            self.assertEqual(top.handle_incident(database, "incident-1", **facts), "awaiting_human")
+        self.assertEqual(tasks.stats(db=database), {state.AWAITING_REVIEW: 1})
 
     def test_normal_chain_and_queue(self):
         result = self.run_case("normal", worker_counts={"creative": 1})
-        self.assertEqual(result["status"], "awaiting_manual_packaging")
+        self.assertEqual(result["status"], "ready_for_acceptance")
         self.assertEqual(self.handoffs(result), [
             ("data", "creative", "evidence"), ("creative", "production", "brief"),
             ("production", "audit", "draft"), ("audit", "acceptance", "audit"),
@@ -67,7 +94,7 @@ class GroupWorkflowTests(unittest.TestCase):
 
     def test_rework_returns_to_creative_and_repeats_production_and_audit(self):
         result = self.run_case("rework")
-        self.assertEqual(result["status"], "awaiting_manual_packaging")
+        self.assertEqual(result["status"], "ready_for_acceptance")
         self.assertEqual(result["reworks"], 1)
         self.assertEqual(self.handoffs(result)[4:], [
             ("acceptance", "creative", "rework"), ("creative", "production", "brief"),
@@ -93,62 +120,66 @@ class GroupWorkflowTests(unittest.TestCase):
         for limit in (0, 2):
             with self.subTest(limit=limit):
                 result = self.run_case("rework-exhausted", max_reworks=limit)
-                self.assert_manual(result, "rework_limit")
+                self.assert_isolated(result, "rework_limit")
                 self.assertEqual(result["reworks"], limit)
                 self.assertEqual(len(self.artifacts(result, "draft")), limit + 1)
 
     def test_high_risk_blocked_report_does_not_rework(self):
         result = self.run_case("high-risk", decision_backend="jev", decision_case="primary-unavailable")
-        self.assert_manual(result, "risk_requires_human")
+        self.assert_isolated(result, "risk_blocked")
         [audit] = self.artifacts(result, "audit")
         self.assertEqual(audit["body"]["gate"]["decision"], "blocked")
         self.assertEqual(audit["body"]["risk"], "high")
         self.assertEqual(result["reworks"], 0)
         self.assertEqual([e["provider"] for e in self.events(result, "decision_attempt")], ["jev", "laya"])
 
-    def test_stale_audit_stops_handoff_before_delivery(self):
+    def test_stale_audit_is_replaced_only_by_the_matching_registered_report(self):
         result = self.run_case("stale-audit")
-        self.assert_manual(result, "missing_or_stale_audit")
+        self.assertEqual(result["status"], "ready_for_acceptance")
+        self.assertEqual(self.events(result, "escalate")[-1]["details"]["received"]["revision"], 1)
         [record] = self.artifacts(result, "acceptance")
-        self.assertEqual(record["body"]["draft"]["revision"], 2)
-        self.assertEqual(record["body"]["audit"]["revision"], 1)
-        self.assertFalse(record["body"]["matched"])
-        self.assertEqual(record["body"]["audit_state"], "stale")
-        self.assertEqual(record["body"]["findings"], [])
+        self.assertEqual(record["body"]["audit"]["revision"], 2)
+        self.assertEqual(record["body"]["audit"]["digest"], self.artifacts(result, "audit")[1]["digest"])
+        self.assertTrue(record["body"]["matched"])
+        self.assertEqual(self.events(result, "super_decision")[-1]["decision"], "recover_audit")
 
-    def test_missing_audit_registers_a_manual_hold_without_a_fake_handoff(self):
+    def test_missing_audit_reissued_once_before_delivery(self):
         result = self.run_case("missing-audit")
-        self.assert_manual(result, "missing_or_stale_audit")
-        self.assertNotIn(("audit", "acceptance", "audit"), self.handoffs(result))
+        self.assertEqual(result["status"], "ready_for_acceptance")
         [missing] = self.events(result, "audit_missing")
+        [report] = self.artifacts(result, "audit")
+        self.assertEqual(report["parent_refs"], [missing["draft"]])
         [record] = self.artifacts(result, "acceptance")
-        self.assertEqual(record["body"]["audit_state"], "missing")
-        self.assertIsNone(record["body"]["audit"])
-        self.assertEqual(record["body"]["findings"], [])
-        self.assertEqual(record["parent_refs"], [missing["draft"]])
+        self.assertEqual(record["body"]["audit"]["digest"], report["digest"])
+        self.assertEqual(self.events(result, "super_decision")[0]["decision"], "recover_audit")
 
     def test_audit_stage_returning_no_report_also_holds(self):
         with patch.object(gw.Workflow, "audit", return_value=None):
             result = self.run_case("normal")
-        self.assert_manual(result, "missing_or_stale_audit")
+        self.assert_isolated(result, "missing_or_stale_audit")
         self.assertEqual(self.artifacts(result, "acceptance")[0]["body"]["audit_state"], "missing")
 
-    def test_matched_audit_cannot_override_a_contradictory_gate(self):
+    def test_contradictory_gate_requires_new_revision_and_new_audit(self):
         result = self.run_case("invalid-audit")
-        self.assert_manual(result, "audit_gate_mismatch")
-        [record] = self.artifacts(result, "acceptance")
-        self.assertTrue(record["body"]["matched"])
-        self.assertEqual(record["body"]["audit_state"], "matched")
-        self.assertEqual(result["reworks"], 0)
+        self.assertEqual(result["status"], "ready_for_acceptance")
+        self.assertEqual(result["reworks"], 1)
+        [rework] = self.artifacts(result, "rework")
+        self.assertEqual(rework["body"]["reason"], "audit_gate_mismatch")
+        self.assertEqual(rework["body"]["findings"], [])
+        [first, second] = self.artifacts(result, "audit")
+        self.assertTrue(first["body"]["gate"]["require_human"])
+        self.assertFalse(second["body"]["gate"]["require_human"])
+        self.assertEqual(self.artifacts(result, "acceptance")[0]["body"]["audit"]["digest"], second["digest"])
+        self.assert_isolated(self.run_case("invalid-audit", max_reworks=0), "audit_gate_mismatch")
 
-    def test_incomplete_report_reaches_manual_queue_without_key_error(self):
+    def test_incomplete_report_isolated_after_budget_without_key_error(self):
         def incomplete(workflow, draft, brief, evidence):
-            return workflow.issue_artifact("audit", 1, {}, draft,
+            return workflow.issue_artifact("audit", draft.ref.revision, {}, draft,
                                            evidence=tuple(draft.export()["evidence_refs"]))
 
         with patch.object(gw.Workflow, "audit", incomplete):
             result = self.run_case("normal")
-        self.assert_manual(result, "audit_gate_mismatch")
+        self.assert_isolated(result, "audit_gate_mismatch")
         self.assertEqual(self.artifacts(result, "acceptance")[0]["body"]["findings"], [])
 
     def test_review_checks_evidence_and_strict_boolean_flags(self):
@@ -170,7 +201,7 @@ class GroupWorkflowTests(unittest.TestCase):
         self.assertEqual(route({**reject, "findings": [finding]}), "rework")
         for change in ({"recoverable": "false"}, {"evidence_refs": []}, {"action": ""}, {"code": None}):
             with self.subTest(change=change):
-                self.assertEqual(route({**reject, "findings": [{**finding, **change}]}), "audit_requires_human")
+                self.assertEqual(route({**reject, "findings": [{**finding, **change}]}), "audit_blocked")
 
     def test_old_pass_missing_cross_project_and_wrong_digest_are_not_approval(self):
         v1 = gw.make_artifact("p", "draft", 1, {"risk": "low", "text": "旧版"})
@@ -192,15 +223,21 @@ class GroupWorkflowTests(unittest.TestCase):
 
     def test_missing_evidence_stops_before_creative(self):
         result = self.run_case("missing-evidence", decision_backend="laya")
-        self.assert_manual(result, "missing_evidence")
+        self.assert_isolated(result, "missing_evidence")
+        self.assertEqual([e["decision"] for e in self.events(result, "super_decision")],
+                         ["retry_sources", "isolate"])
         self.assertFalse(self.handoffs(result))
         self.assertFalse(self.events(result, "decision_attempt"))
 
-    def test_v005_decision_hold_before_audit(self):
-        result = self.run_case("normal", decision_backend="laya", decision_case="uncertain")
-        self.assert_manual(result, "uncertain")
-        self.assertEqual([e["provider"] for e in self.events(result, "decision_attempt")], ["laya"])
-        self.assertFalse(self.artifacts(result, "audit"))
+    def test_decision_uncertainty_cannot_skip_audit_or_override_risk(self):
+        for case in ("uncertain", "both-unavailable", "human-review"):
+            with self.subTest(case=case):
+                result = self.run_case("normal", decision_backend="laya", decision_case=case)
+                self.assertEqual(result["status"], "ready_for_acceptance")
+                self.assertEqual(self.events(result, "super_decision")[0]["decision"], "route_to_qc")
+                self.assertEqual(len(self.artifacts(result, "audit")), 1)
+                risky = self.run_case("high-risk", decision_backend="laya", decision_case=case)
+                self.assert_isolated(risky, "risk_blocked")
 
     def test_isolated_workflows(self):
         a, b = self.run_case("normal"), self.run_case("normal")
