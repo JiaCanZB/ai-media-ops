@@ -71,7 +71,7 @@ def check(content_id: str, tool: str | None = None, task_id: str = "", db=None) 
     platform_spec = platforms_cfg.get(platform, {})
 
     rule_hits = _deterministic_rule_check(script_md, brief, platform_spec, bans_cfg)
-    risk_level = str(content["risk_level"] or "low").lower()
+    risk_level = str(content["risk_level"] or "unknown").lower()
     combined_lower = f"{script_md} {content['title'] or ''} {content['claim'] or ''}".lower()
     for term in bans_cfg.get("require_human_review", []):
         for token in str(term).split("/"):
@@ -106,9 +106,9 @@ def check(content_id: str, tool: str | None = None, task_id: str = "", db=None) 
     ai_passed = res.data.get("passed")
     ai_issues = res.data.get("issues")
     if not isinstance(ai_passed, bool):
-        rule_hits.append("质检结果缺少布尔值 passed，请人工复核")
+        rule_hits.append("质检结果缺少布尔值 passed，已拦截")
     if not isinstance(ai_issues, list) or not all(isinstance(i, str) for i in ai_issues):
-        rule_hits.append("质检结果的 issues 必须是字符串列表，请人工复核")
+        rule_hits.append("质检结果的 issues 必须是字符串列表，已拦截")
         ai_issues = []
     issues = list(dict.fromkeys([*rule_hits, *ai_issues]))
     passed = ai_passed is True and not issues
@@ -122,7 +122,7 @@ def check(content_id: str, tool: str | None = None, task_id: str = "", db=None) 
         "suggestions": res.data.get("suggestions", []),
         "gate": gate,
     }
-    content_status = "approved" if not gate["require_human"] else "in_review"
+    content_status = "approved" if gate["can_deliver"] else "in_review"
 
     with session(db) as con:
         # 模型调用期间不占写锁。回写前在同一个短事务里核对稿件和选题。

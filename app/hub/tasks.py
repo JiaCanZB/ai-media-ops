@@ -28,6 +28,11 @@ def enqueue_review(step: str, *, topic_id: str, content_id: str, reason: str,
     return _enqueue(step, topic_id, content_id, key_parts, 1, S.AWAITING_REVIEW, reason, db)
 
 
+def isolate(step: str, *, content_id: str, reason: str, key_parts: tuple, db=None) -> str:
+    """归档无法安全修复的项目，不进入人工队列，也不再被执行器领取。"""
+    return _enqueue(step, "", content_id, key_parts, 1, S.SUPER_BLOCKED, reason, db)
+
+
 def _enqueue(step, topic_id, content_id, key_parts, max_attempt, state, reason, db) -> str:
     key = make_key(step, topic_id, content_id, *key_parts)
     with session(db) as con:

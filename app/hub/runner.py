@@ -47,14 +47,14 @@ def drain_queue(limit: int = 10, db=None) -> int:
             engine = str(result.get("engine", "")) if isinstance(result, dict) else ""
 
             gate = result.get("gate", {}) if isinstance(result, dict) else {}
-            if task["step"] == "qc" and gate.get("require_human"):
-                dst = S.AWAITING_REVIEW
-            else:
-                dst = S.DONE
+            # 缺少交付许可时保留拦截结果。无人介入不等于质检通过。
+            blocked = task["step"] == "qc" and gate.get("can_deliver") is not True
+            dst = S.SUPER_BLOCKED if blocked else S.DONE
 
             tasks.transition(
                 task_id,
                 dst,
+                error=gate.get("decision", "invalid_gate") if blocked else "",
                 engine=engine,
                 tokens=tokens,
                 cost_cny=cost_cny,

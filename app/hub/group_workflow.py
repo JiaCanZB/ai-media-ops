@@ -14,7 +14,7 @@ from app.hub import decisions, gates, project_agents, state as S, tasks
 
 DEMO_DIR = DATA_DIR / "demos"
 SCENARIOS = ("normal", "rework", "rework-exhausted", "high-risk", "stale-audit",
-             "missing-audit", "invalid-audit", "missing-evidence")
+             "missing-audit", "invalid-audit", "missing-evidence", "emergency")
 ROLES = {
     "data": ("find_sources", "analyze_evidence"),
     "creative": ("plan_brief", "verify_brief"),
@@ -103,7 +103,7 @@ def route_acceptance(draft: Artifact, report: Artifact | None, reworks: int,
     # 独立的风险信号比 blocked / awaiting_review 优先，不能靠技术返回覆盖。
     risk = draft.body.get("risk")
     if not isinstance(risk, str) or risk not in gates.VALID_RISKS or risk in gates.NEVER_AUTO_PUBLISH_RISKS:
-        return "risk_requires_human"
+        return "risk_blocked"
     if not report or not matched or not bound_review(draft, report):
         return "missing_or_stale_audit"
     audit = report.body
@@ -114,17 +114,19 @@ def route_acceptance(draft: Artifact, report: Artifact | None, reworks: int,
             or audit.get("risk") != risk or gate.get("risk_level") != risk
             or gate.get("auto_publish") is not False or not isinstance(audit.get("hard_manual"), bool)):
         return "audit_gate_mismatch"
-    if audit["hard_manual"] or gate.get("decision") in ("manual_review", "sample_review"):
-        return "risk_requires_human"
+    if audit["hard_manual"] or gate.get("decision") == "manual_review":
+        return "risk_blocked"
     # 版本一致仍需重算闸门。兼容只返回风险、决定与发布标记的简版报告。
     passed = not findings
     expected = gates.evaluate(risk, passed, seed_key=draft.ref.digest)
     if (audit.get("verdict") != ("pass" if passed else "reject")
             or gate.get("decision") != expected["decision"]
             or gate.get("qc_passed", passed) is not passed
-            or gate.get("require_human", expected["require_human"]) is not expected["require_human"]):
+            or gate.get("require_human", False) is not False
+            or gate.get("can_deliver", expected["can_deliver"]) is not expected["can_deliver"]
+            or gate.get("super_decision", expected["super_decision"]) != expected["super_decision"]):
         return "audit_gate_mismatch"
-    if passed and not expected["require_human"]:
+    if passed and expected["can_deliver"]:
         return "accepted"
     refs = draft.export()["evidence_refs"]
     if findings and refs and all(
@@ -133,7 +135,7 @@ def route_acceptance(draft: Artifact, report: Artifact | None, reworks: int,
         and isinstance(f.get("action"), str) and f["action"].strip() for f in findings
     ):
         return "rework" if reworks < max_reworks else "rework_limit"
-    return "audit_requires_human"
+    return "audit_blocked"
 
 
 class Workflow:
@@ -142,6 +144,7 @@ class Workflow:
                  decision_backend: str | None, decision_case: str | None):
         self.database = database
         self.trace = project_agents.ProjectTrace(project_id)
+        self.top = project_agents.SuperAgent(self.trace)
         self.scenario = scenario
         self.counts = worker_counts
         self.max_reworks = max_reworks
@@ -197,18 +200,20 @@ class Workflow:
                           step=step, task_id=task_id, revision=revision, status=S.DONE)
         return value
 
-    def escalate(self, hold: Hold) -> str:
-        task_id = tasks.enqueue_review("group_v006.manual_review", topic_id="", content_id="draft",
-                                       reason=hold.reason, key_parts=(self.trace.project_id, hold.revision),
-                                       db=self.database)
+    def resolve(self, hold: Hold, *, recoverable: bool = False) -> str:
         self.trace.record("escalate", self.address(hold.group), "super", issue=hold.reason,
-                          revision=hold.revision, task_id=task_id, task_state=S.AWAITING_REVIEW,
-                          details=hold.details)
-        self.trace.record("super_decision", "super", self.address(hold.group), issue=hold.reason,
-                          decision="awaiting_human")
-        return "awaiting_human"
+                          revision=hold.revision, details=hold.details)
+        return self.top.decide(hold.group, hold.reason, recoverable=recoverable)
 
-    def data(self) -> Artifact:
+    def escalate(self, hold: Hold) -> str:
+        self.resolve(hold)
+        task_id = tasks.isolate("group_v006.isolate", content_id="draft", reason=hold.reason,
+                                key_parts=(self.trace.project_id, hold.revision), db=self.database)
+        self.trace.record("isolated", "super", self.address(hold.group), issue=hold.reason,
+                          revision=hold.revision, task_id=task_id, task_state=S.SUPER_BLOCKED)
+        return S.SUPER_BLOCKED
+
+    def data(self, attempt: int = 1) -> Artifact:
         def find() -> dict:
             return {
                 "stock": {"id": "INV-017", "sku": STONE, "quantity": 1, "scope": SCOPE},
@@ -217,7 +222,7 @@ class Workflow:
 
         def analyze(raw: dict) -> Artifact:
             if set(raw["media"]) != set(ASSETS) or any(sku != STONE for sku in raw["media"].values()):
-                raise Hold("data", "missing_evidence", 1, {"expected_assets": list(ASSETS)})
+                raise Hold("data", "missing_evidence", attempt, {"expected_assets": list(ASSETS)})
             refs = (raw["stock"]["id"], *raw["media"])
             return self.issue_artifact("evidence", 1, {
                 **raw, "source": "synthetic_fixture",
@@ -225,8 +230,8 @@ class Workflow:
                 "limits": ["不判断产地、处理方式或价格", "不是实际商品或运营数据"],
             }, evidence=refs)
 
-        raw = self.work("data", "find_sources", 1, find)
-        return self.work("data", "analyze_evidence", 1, lambda: analyze(raw))
+        raw = self.work("data", "find_sources", attempt, find)
+        return self.work("data", "analyze_evidence", attempt, lambda: analyze(raw))
 
     def creative(self, evidence: Artifact, revision: int, rework: Artifact | None) -> Artifact:
         refs = tuple(evidence.export()["evidence_refs"])
@@ -300,7 +305,9 @@ class Workflow:
                           primary=self.decision_backend, provider=r.provider, decision=r.action,
                           reason=r.reason, artifact=draft.ref.as_dict(), mode="offline_fixture")
         if r.action != "continue_to_qc":
-            raise Hold("production", r.reason, draft.ref.revision, {"draft": draft.ref.as_dict()})
+            hold = Hold("production", r.reason, draft.ref.revision, {"draft": draft.ref.as_dict()})
+            if self.resolve(hold, recoverable=bool(draft.export()["evidence_refs"])) != "route_to_qc":
+                raise hold
 
     def audit(self, draft: Artifact, brief: Artifact, evidence: Artifact) -> Artifact:
         revision = draft.ref.revision
@@ -336,7 +343,7 @@ class Workflow:
         def report(findings: list[dict]) -> Artifact:
             risk = draft.body["risk"]
             gate = gates.evaluate(risk, not findings, seed_key=draft.ref.digest)
-            if self.scenario == "invalid-audit":
+            if self.scenario == "invalid-audit" and revision == 1:
                 # 版本和摘要均正确，但“待打包”与强制人审标记相互矛盾。
                 gate["require_human"] = True
             report = self.issue_artifact("audit", revision, {
@@ -366,6 +373,17 @@ class Workflow:
                        "findings": findings if isinstance(findings, list) else [],
                        "matched": matched, "audit_state": audit_state,
                        "reworks": self.reworks, "auto_publish": False}
+            if outcome == "audit_gate_mismatch":
+                # 不把矛盾报告里的问题或修改要求带入新稿。
+                summary["findings"] = []
+                hold = Hold("acceptance", outcome, revision, {"draft": draft.ref.as_dict()})
+                if self.reworks < self.max_reworks and self.resolve(hold, recoverable=True) == "repeat_review":
+                    summary["outcome"] = outcome = "rework"
+                    summary["reason"] = hold.reason
+            elif outcome == "rework":
+                hold = Hold("acceptance", "recoverable_findings", revision, summary.copy())
+                if self.resolve(hold, recoverable=True) != "rework":
+                    raise hold
             kind = "rework" if outcome == "rework" else "acceptance"
             parents = (draft, report) if report is not None else (draft,)
             record = self.issue_artifact(kind, revision, summary, *parents,
@@ -379,7 +397,16 @@ class Workflow:
             self.trace.record("assign_scope", "super", self.address(group), allowed_roles=list(roles),
                               workers=self.counts[group], goal="合成裸石镜头单离线交付")
         try:
-            evidence = self.data()
+            if self.scenario == "emergency":
+                # 明确的本地事故演练，不能由普通模型输出或稿件风险级别触发。
+                return self.top.handle_incident(self.database, "fixture-incident", confirmed=True,
+                                                ongoing=True, contained=False, needs_immediate_action=True)
+            try:
+                evidence = self.data()
+            except Hold as hold:
+                if hold.reason != "missing_evidence" or self.resolve(hold, recoverable=True) != "retry_sources":
+                    raise
+                evidence = self.data(attempt=2)
             self.transfer("data", "creative", evidence)
             rework = None
             for revision in range(1, self.max_reworks + 2):
@@ -396,12 +423,22 @@ class Workflow:
                 if presented is None:
                     self.trace.record("audit_missing", self.address("audit"), self.address("acceptance"),
                                       draft=draft.ref.as_dict())
-                else:
+                if not bound_review(draft, presented):
+                    context = {"draft": draft.ref.as_dict(),
+                               "received": presented.ref.as_dict() if presented else None}
+                    hold = Hold("acceptance", "missing_or_stale_audit", revision, context)
+                    if self.resolve(hold, recoverable=True) != "recover_audit":
+                        raise hold
+                    # 只取已登记的本版报告。未出单时最多补审一次。
+                    presented = self.artifacts.get(("audit", revision))
+                    if presented is None:
+                        presented = self.audit(draft, brief, evidence)
+                if presented is not None:
                     self.transfer("audit", "acceptance", presented)
                 outcome, record = self.accept(draft, presented)
                 if outcome == "accepted":
                     self.transfer("acceptance", "super", record)
-                    return "awaiting_manual_packaging"
+                    return "ready_for_acceptance"
                 if outcome != "rework":
                     raise Hold("acceptance", outcome, revision, record.body)
                 self.reworks += 1
@@ -437,6 +474,7 @@ def run_workflow(scenario: str = "normal", *, max_reworks: int | None = None,
     value = {
         "project_id": directory.name, "scenario": scenario, "status": status,
         "max_reworks": limit, "reworks": workflow.reworks, "auto_publish": False,
+        "human_intervention": status == "awaiting_human",
         "database": str(database), "audit": str(audit), "events": workflow.trace.events,
         "artifacts": [a.export() for a in workflow.artifacts.values()],
     }

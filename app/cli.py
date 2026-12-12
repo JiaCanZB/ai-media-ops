@@ -211,7 +211,7 @@ def cmd_demo(args) -> None:
     _print("6) 指标录入", {"content_id": content_id, "impressions": 12000})
 
     _print("7) 复盘报告", analyst.weekly_report(db=demo_db, export_path=run_dir / "weekly_report.md"))
-    _print("8) 规则迭代提案（需人工批准）", learner.learn(db=demo_db, export_path=run_dir / "proposals.md"))
+    _print("8) 规则迭代提案（随结果交付，未生效）", learner.learn(db=demo_db, export_path=run_dir / "proposals.md"))
     _print("8b) 三工具对照赛马（GrokBot vs Muse vs DeepSeek）", {
         "grokbot": scorer.score_topic(topic_id, tool="grokbot", db=demo_db)["engine"],
         "muse": scorer.score_topic(topic_id, tool="muse", db=demo_db)["engine"],
@@ -318,7 +318,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--tools", default=None, help="逗号分隔，如 grokbot,muse,deepseek")
     s.set_defaults(fn=cmd_compare)
 
-    s = sub.add_parser("approve", help="批准一条 Muse 提案")
+    s = sub.add_parser("approve", help="验收一条规则提案，登记批准记录")
     s.add_argument("--id", type=int, required=True)
     s.add_argument("--by", default="owner")
     s.set_defaults(fn=cmd_approve)
@@ -338,7 +338,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--decision-backend", choices=decisions.BACKENDS,
                    help="启用第二层离线判断，指定主模拟后端")
     s.add_argument("--decision-case", choices=decisions.CASES,
-                   help="模拟故障或人工判定（默认 ok）")
+                   help="模拟后端建议，普通异常由 Super-Agent 裁决")
     s.set_defaults(fn=cmd_project_demo)
     s = sub.add_parser("workflow-demo", help="五组内容、复审与验收离线演示")
     s.add_argument("--scenario", choices=group_workflow.SCENARIOS, default="normal")

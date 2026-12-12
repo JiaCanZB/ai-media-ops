@@ -1,4 +1,4 @@
-"""可离线运行的三层项目编排样例。项目协调不取代现有任务队列或人工闸门。"""
+"""可离线运行的三层项目编排样例。普通异常由最高层回派或隔离。"""
 from __future__ import annotations
 
 import json
@@ -40,10 +40,23 @@ class SuperAgent:
         self.trace.record("assign_scope", "super", f"{group}.transport",
                           objective="形成有证据的脚本并交质检", allowed_steps=sorted(GROUP_STEPS[group]))
 
+    def handle_incident(self, database: Path, incident_id: str, *, confirmed: bool, ongoing: bool,
+                        contained: bool, needs_immediate_action: bool) -> str:
+        """只接受受信控制面给出的事件事实。内容和模型建议不提供这些标记。"""
+        if not (incident_id.strip() and confirmed is True and ongoing is True and contained is False
+                and needs_immediate_action is True):
+            self.trace.record("super_decision", "super", "control", issue="incident_check",
+                              decision="isolate", incident_id=incident_id)
+            return S.SUPER_BLOCKED
+        issue = "confirmed_active_incident"
+        task_id = tasks.enqueue_review("group_v006.emergency", topic_id="", content_id="",
+                                       reason=issue, key_parts=(incident_id,), db=database)
+        self.trace.record("super_decision", "super", "human", issue=issue, decision="stop_and_alert",
+                          incident_id=incident_id, task_id=task_id, task_state=S.AWAITING_REVIEW)
+        return "awaiting_human"
+
     def decide(self, group: str, issue: str, *, recoverable: bool = False) -> str:
-        decision = "verify_evidence" if (
-            group == "content" and issue == "low_confidence" and recoverable
-        ) else "awaiting_human"
+        decision = decisions.super_action(issue, recoverable=recoverable)
         self.trace.record("super_decision", "super", f"{group}.transport", issue=issue, decision=decision)
         return decision
 
@@ -174,33 +187,34 @@ def run_project_demo(scenario: str = "normal", *, decision_backend: str | None =
     maker = FoundationAgent(content, database, topic_id, content_id)
     reviewer = FoundationAgent(quality, database, topic_id, content_id)
 
-    def escalate_for_human(group: TransportAgent, issue: str, status: str) -> str:
+    def isolate(group: TransportAgent, issue: str, status: str) -> str:
         group.escalate(issue, artifact_id=content_id, task_state=status)
-        return top.decide(group.group, issue)
+        top.decide(group.group, issue)
+        return S.SUPER_BLOCKED
 
     def flow() -> str:
         revision = 1
         state = content.assign_to(maker, "write", revision=revision)
         if state != S.DONE:
-            return escalate_for_human(content, "worker_blocked", state)
+            return isolate(content, "worker_blocked", state)
 
         with db.session(database) as con:
             raw = con.execute("SELECT brief_json FROM contents WHERE id = ?", (content_id,)).fetchone()
         if not content.can_forward(json.loads(raw["brief_json"]).get("support", []), content_id):
             content.escalate("low_confidence", artifact_id=content_id, missing="support")
             if top.decide(content.group, "low_confidence", recoverable=True) != "verify_evidence":
-                return "awaiting_human"
+                return S.SUPER_BLOCKED
             if content.assign_to(maker, "verify_evidence") != S.DONE:
-                return escalate_for_human(content, "evidence_unavailable", "blocked")
+                return isolate(content, "evidence_unavailable", "blocked")
             revision += 1
             state = content.assign_to(maker, "write", revision=revision)
             if state != S.DONE:
-                return escalate_for_human(content, "worker_blocked", state)
+                return isolate(content, "worker_blocked", state)
 
             with db.session(database) as con:
                 raw = con.execute("SELECT brief_json FROM contents WHERE id = ?", (content_id,)).fetchone()
             if not content.can_forward(json.loads(raw["brief_json"]).get("support", []), content_id):
-                return escalate_for_human(content, "evidence_still_missing", "blocked")
+                return isolate(content, "evidence_still_missing", "blocked")
 
         if decision_router is not None:
             result = decision_router.evaluate(decisions.HandoffContext(has_evidence=True))
@@ -212,23 +226,22 @@ def run_project_demo(scenario: str = "normal", *, decision_backend: str | None =
                          primary=decision_backend, provider=result.provider, decision=result.action,
                          reason=result.reason, mode="offline_fixture")
             if result.action != "continue_to_qc":
-                task_id = tasks.enqueue_review("decision_review", topic_id=topic_id, content_id=content_id,
-                                               reason=result.reason, key_parts=(trace.project_id,), db=database)
-                content.escalate("decision_requires_review", artifact_id=content_id, task_id=task_id,
-                                 task_state=S.AWAITING_REVIEW, reason=result.reason)
-                return top.decide(content.group, "decision_requires_review")
+                content.escalate(result.reason, artifact_id=content_id, revision=revision)
+                # 本地证据检查已经通过，只能交给独立质检，不能跳过质检。
+                if top.decide(content.group, result.reason, recoverable=True) != "route_to_qc":
+                    return S.SUPER_BLOCKED
 
         content.handoff(quality, "draft", content_id, revision=revision)
         state = quality.assign_to(reviewer, "qc", revision=revision)
         if state != S.DONE:
-            return escalate_for_human(quality, "qc_requires_review", state)
+            return isolate(quality, "qc_requires_review", state)
         trace.record("handover_up", quality.address, "super", artifact_id=content_id,
-                     revision=revision, status="awaiting_manual_packaging")
-        return "awaiting_manual_packaging"
+                     revision=revision, status="ready_for_acceptance")
+        return "ready_for_acceptance"
 
     status = flow()
     result = {"project_id": trace.project_id, "scenario": scenario, "status": status,
-              "auto_publish": False, "database": str(database), "events": trace.events}
+              "human_intervention": False, "auto_publish": False, "database": str(database), "events": trace.events}
     audit = run_dir / "project_trace.json"
     result["audit"] = str(audit)
     audit.write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

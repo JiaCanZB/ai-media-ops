@@ -82,18 +82,41 @@ class HubAndPipelineTests(unittest.TestCase):
     def test_gates_never_auto_publish_high_risk(self) -> None:
         self.assertFalse(gates.HIGH_RISK_AUTO_PUBLISH)
         high = gates.evaluate("high", qc_passed=True, seed_key="C-high")
-        self.assertTrue(high["require_human"])
+        self.assertFalse(high["require_human"])
+        self.assertFalse(high["can_deliver"])
         self.assertFalse(high["auto_publish"])
-        self.assertEqual(high["decision"], "manual_review")
+        self.assertEqual(high["decision"], "risk_blocked")
 
         blocked = gates.evaluate("low", qc_passed=False, seed_key="C-bad")
         self.assertEqual(blocked["decision"], "blocked")
-        self.assertTrue(blocked["require_human"])
+        self.assertFalse(blocked["require_human"])
+        self.assertFalse(blocked["can_deliver"])
 
         low = gates.evaluate("low", qc_passed=True, seed_key="C-low")
         self.assertEqual(low["decision"], "approved_for_package")
         self.assertFalse(low["require_human"])
         self.assertFalse(low["auto_publish"])
+
+    def test_mid_sample_and_unknown_risk_never_request_manual_review(self):
+        sampled = gates.evaluate("mid", True, sample_rate=1)
+        self.assertEqual(sampled["decision"], "sample_review")
+        self.assertFalse(sampled["require_human"])
+        self.assertTrue(sampled["can_deliver"])
+        for level in ("unknown", None, "high"):
+            self.assertFalse(gates.evaluate(level, True)["can_deliver"])
+
+    def test_queue_isolates_bad_copy_and_continues_other_content(self):
+        self._seed_pair()
+        self._seed_pair("T-2", "C-2")
+        writer.write_script("C-2", db=self.db_path)
+        for key in ("C-1", "C-2"):
+            tasks.enqueue("qc", content_id=key, db=self.db_path)
+        self.assertEqual(runner.drain_queue(db=self.db_path), 2)
+        self.assertEqual(tasks.stats(db=self.db_path), {S.SUPER_BLOCKED: 1, S.DONE: 1})
+        with db.session(self.db_path) as con:
+            status = dict(con.execute("SELECT id, status FROM contents"))
+            self.assertEqual(status, {"C-1": "in_review", "C-2": "approved"})
+        self.assertFalse(heal.paused(db=self.db_path))
 
     def test_circuit_breaker_and_router_fallback(self) -> None:
         for _ in range(SETTINGS.circuit_fail_threshold):
@@ -183,7 +206,7 @@ class HubAndPipelineTests(unittest.TestCase):
                 with db.session(self.db_path) as con:
                     row = con.execute("SELECT status, gate_decision, qc_report_json FROM contents").fetchone()
                     self.assertEqual(tuple(row), ("in_review", None, None))
-        self.assertEqual(qc.check("C-1", db=self.db_path)["gate"]["decision"], "manual_review")
+        self.assertEqual(qc.check("C-1", db=self.db_path)["gate"]["decision"], "risk_blocked")
 
     def test_qc_rejects_ambiguous_model_responses(self) -> None:
         self._seed_pair()
@@ -259,7 +282,7 @@ class HubAndPipelineTests(unittest.TestCase):
             result = gates.evaluate(risk, qc_passed=True, sample_rate=0)
             self.assertEqual(result["decision"], "approved_for_package")
             self.assertFalse(result["auto_publish"])
-            self.assertIn("待人工打包与发布", result["reason"])
+            self.assertIn("未授权发布", result["reason"])
 
     def test_peer_hub_tools_grokbot_muse_and_deepseek_cover_all_steps(self) -> None:
         self.assertEqual(GrokBotTool.supported_steps, tool_base.SUPPORTED_STEPS)
@@ -360,5 +383,5 @@ class HubAndPipelineTests(unittest.TestCase):
         writer.write_script("C-fb", db=self.db_path)
         q_fb = qc.check("C-fb", db=self.db_path)
         self.assertEqual(q_fb["risk_level"], "high")
-        self.assertEqual(q_fb["gate"]["decision"], "manual_review")
+        self.assertEqual(q_fb["gate"]["decision"], "risk_blocked")
 

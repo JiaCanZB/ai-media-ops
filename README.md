@@ -13,13 +13,15 @@ AI 自媒体运营系统的**可运行中枢**。
 
 | 状态 | v0.0.6 的范围 |
 |---|---|
-| 已实现 | 选题打分、脚本初稿、机器质检与人工审核闸门、复盘报告、规则迭代提案；中枢支持任务队列、重试、暂停与恢复；三层五组离线工作流，可复跑版本绑定、限次返工、转人工；保留两组兼容演示和 Laya/Jev 离线判断。 |
-| 人工执行 | 选题与内容终审、媒体制作与跨平台适配、平台后台发布、提供或录入真实运营数据。提案批准后仍需人工更新规则或提示词。 |
-| 规划中 | 自动采集、素材生成与剪辑编排、平台直连发布与指标自动回传。适配规则覆盖七个平台，不代表已接通七个平台。 |
+| 已实现 | 选题打分、写稿、质检、复盘与规则提案。三层五组离线演示支持 Super-Agent 裁决、限次返工、补审、隔离与紧急升级。保留两组演示与 Laya/Jev 模拟判断。 |
+| 人工参与 | 下达任务、接收结果、处理万分紧急的事件。对外发布仍由人掌握，验收不触发发布。 |
+| 能力边界 | 当前以本地规则实现裁决。媒体制作、平台直连发布、指标自动回传和真实事故监测尚未接通。七个平台已有适配规则。 |
 
-质检闸门只判断内容能否进入人工打包和发布流程、是否还需复核。当前没有自动打包或发布入口。知识库的完整流程包含尚未接入的环节。
+**人工只在三个节点参与**。你下达任务并明确目标与授权范围，最后接收结果。执行期间由最高层 Super-Agent 负责判断、回派、复审与隔离。只有已确认、影响仍在持续、尚未控制且必须立即由人干预的紧急事件，才打断你。
 
-本版可直接验证[五组返工与验收](#v006五个执行组与返工闭环)和[普通脚本重新质检](#脚本重写与重新质检)。两条路径的记录分开保存。
+普通异常的 `escalate` 表示组内上报给 Super-Agent。缺证先重查，缺单先补审，错版找回匹配报告。无法安全解决时，仅隔离受影响的任务，保留原因供结果汇总。程序不会自行发布、越权执行或把隔离稿当成合格结果。
+
+可直接验证[五组返工与验收](#v006五个执行组与返工闭环)和[普通脚本重新质检](#脚本重写与重新质检)。
 
 ## 判断决策层：Laya / Jev（v0.0.4 设计补充）
 
@@ -33,8 +35,8 @@ AI 自媒体运营系统的**可运行中枢**。
 ### 工程接入约定（拟议，不是当前 CLI）
 
 - **统一请求和结果。** 调用方只传最小业务状态、问题类型和限定选项；适配器统一返回 `value`、可选 `confidence`、`status`（`ok` / `uncertain` / `unavailable`）、实际后端与模型版本。概率与置信度不可直接跨模型比较：用同一批人工标注样本分别校准，保留各自缺失的字段，不伪造分数。
-- **同一任务只需一个主后端。** 按环境选择 Laya 或 Jev。超时、服务不可用或响应无效时，只在数据允许且备用可用的前提下切一次；两边都不可用则回到现有规则或人工队列。低置信、拒答或规则冲突直接转人工，不通过换模型争取放行。
-- **先接一个小场景。** 例如把「脚本摘录、分发平台、已有质检信号」交给判断层，在「继续质检、缺证据退回、人审」里选一个。由代码校验返回值并执行路由；硬规则、人工终审和发布权限不变。发往托管服务的字段先脱敏，不传密钥、订单联系信息或未获授权的素材。
+- **同一任务只需一个主后端。** 按环境选择 Laya 或 Jev。超时、服务不可用或响应无效时，只在数据允许且备用可用的前提下切一次；两边都不可用、低置信、拒答或规则冲突时交 Super-Agent 裁决。
+- **先接一个小场景。** 例如把「脚本摘录、分发平台、已有质检信号」交给判断层，在「继续质检、缺证据退回、上报最高层」里选一个。由代码校验返回值并执行路由；保留硬规则与发布权限限制。发往托管服务的字段先脱敏，不传密钥、订单联系信息或未获授权的素材。
 - **上线前只记录建议。** 对同一组标注样本比较误放率、人工复核率、延迟与成本；记录实际后端、版本、耗时与是否切换，不把原始敏感输入写进常规日志。
 
 **交付状态：v0.0.5 已加入 Laya/Jev 离线模拟，只验证判断路由；未安装真实模型、未接 API，不改变 `--tool`。**
@@ -67,7 +69,7 @@ env -i PATH="$PATH" HOME="$HOME" python3 -m unittest discover -s tests -v
 
 ## v0.0.6：五个执行组与返工闭环
 
-每组有 1 个传输 Agent（第二层）和 1–2 个可配置的执行 Agent（第三层），Super-Agent 仍在最高层。数据 → 创意 → 制作 → 审核 → 验收；验收通过由传输 Agent 上交 Super-Agent，待人工打包。可修问题带证据退回创意，再制作、再审核，不能沿用旧报告。达到返工上限、高风险或版本不匹配时，登记人工待审。
+每组有 1 个传输 Agent（第二层）和 1–2 个可配置的执行 Agent（第三层），Super-Agent 仍在最高层。数据 → 创意 → 制作 → 审核 → 验收；各组通过传输 Agent 向 Super-Agent 上报。可修问题带证据退回创意，再制作、再审核，不能沿用旧报告。
 
 在无 `.env` 的干净检出运行：
 
@@ -76,22 +78,23 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m app.cli workflow-demo --scenario invalid-audit
 ```
 
-| 默认场景 | 预期结果 |
-|---|---|
-| `normal`、`rework` | 分别在第 1、2 版进入 `awaiting_manual_packaging`，等待人工打包 |
-| `rework-exhausted`、`high-risk` | 转人工，原因分别为 `rework_limit`、`risk_requires_human` |
-| `stale-audit`、`missing-audit` | 转人工，原因为 `missing_or_stale_audit`。验收单用 `audit_state` 区分 `stale` 和 `missing` |
-| `invalid-audit` | 引用匹配，但闸门同时要求人工复核和允许打包。转人工，原因为 `audit_gate_mismatch` |
-| `missing-evidence` | 创意派工前停止，原因为 `missing_evidence`，转人工 |
+| 场景 | 返工次数 | 最终状态 | Super-Agent 的处理 |
+|---|---:|---|---|
+| `normal` | 0 | `ready_for_acceptance` | 第 1 版通过，交付结果 |
+| `rework` | 1 | `ready_for_acceptance` | 退回创意，纠正错图和片尾字幕，第 2 版复审通过 |
+| `stale-audit` | 1 | `ready_for_acceptance` | 拒用第 1 版报告，从本项目取回第 2 版报告并校验摘要 |
+| `missing-audit` | 0 | `ready_for_acceptance` | 对当前稿补审一次，拿到有效报告后才验收 |
+| `invalid-audit` | 1 | `ready_for_acceptance` | 原审核结论矛盾，弃用问题清单，重新制作并审核第 2 版 |
+| `rework-exhausted` | 2 | `super_blocked` | 返工用尽，隔离第 3 版，记录 `rework_limit` |
+| `high-risk` | 0 | `super_blocked` | 隔离未发布的高风险稿，记录 `risk_blocked` |
+| `missing-evidence` | 0 | `super_blocked` | 重查一次仍缺证，记录 `missing_evidence`，不生成草稿 |
+| `emergency` | 0 | `awaiting_human` | 模拟已确认、未受控的持续事故，停止流程并登记一条紧急任务 |
 
-每次运行在 `data/demos/workflow-*/` 新建两个文件。终端输出的 `audit` 和 `database` 分别指向这两个文件。
-
-- `workflow_trace.json` 保存最终状态、每版产物及 SHA-256 摘要、交接与裁决。转人工时顶层 `status` 为 `awaiting_human`，在 `events` 里找 `kind=escalate` 的 `issue` 和 `task_id`。
-- `workflow.db` 保存执行任务和人工待审任务。按上述编号查 `tasks.id`，应看到 `state=awaiting_review` 和对应的 `error`。普通执行器不会领取此任务。具体查询见[知识库验收表](https://github.com/JiaCanZB/ai-media-automation/blob/main/10-execution-plan.md#五组工作流验收)。
+在 `data/demos/workflow-*/workflow_trace.json` 中查看 `super_decision`。只有 `human_intervention=true` 才代表中途需要人介入。`workflow.db` 的任务表保存执行进度，`super_blocked` 是隔离记录，`awaiting_review` 是紧急记录。详见[验收查询](https://github.com/JiaCanZB/ai-media-automation/blob/main/10-execution-plan.md#五组工作流验收)。
 
 `--max-reworks` 可设 0–10，默认 1，`rework-exhausted` 默认 2。设为 0 时不返工，`stale-audit` 会提前触发返工上限。可重复指定不同组的人数，例如 `--workers creative=1 --workers audit=1`。使用 `--decision-case` 时需同时指定 `--decision-backend laya` 或 `jev`，只模拟是否交审核。
 
-样本为虚构裸石，主备工具均须设为 `mock`，不能配置密钥或 Webhook。演示不联网、不生成媒体、不发布，也不接入生产调度器。重跑会另建项目，无法恢复原待审任务。
+样本为虚构裸石，主备工具均须设为 `mock`，不能配置密钥或 Webhook。演示不联网、不生成媒体、不发布，也不接入生产调度器。重跑会另建项目，不会修改历史项目。
 
 ## 脚本重写与重新质检
 
@@ -99,7 +102,7 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 
 1. `write` 成功后状态回到 `in_review`，同时清空 `qc_report_json`、`qc_by`、`qc_at` 和 `gate_decision`。工具返回空白或非文本正文时保留原稿和原记录。
 2. `qc` 要求模型返回布尔值 `passed` 和字符串数组 `issues`。只有 `true`、空问题列表且硬规则通过才算质检合格。字符串 `"false"`、字段缺失或结论与问题列表冲突均会被拦截。非阻断建议写入 `suggestions`。
-3. 质检回写前再次核对脚本、Brief、平台及选题等字段。如输入已变更，旧结论不会写入。核对新稿后重新运行 `python3 -m app.cli qc --content "$CONTENT_ID"`，其中 `CONTENT_ID` 为当前内容编号。最终仍按闸门决定是否需要人审。
+3. 质检回写前再次核对脚本、Brief、平台及选题等字段。如输入已变更，旧结论不会写入。核对新稿后重新运行 `python3 -m app.cli qc --content "$CONTENT_ID"`，其中 `CONTENT_ID` 为当前内容编号。闸门的 `can_deliver` 决定能否交付。质检失败、未知风险或高风险均不可交付，队列任务记为 `super_blocked`。
 
 ## v0.0.5 兼容入口：三层、两组 Agent
 
@@ -119,7 +122,7 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 
 项目组是横向边界，不是第四层。调度器、数据库、队列、Watchdog 和风险闸门是三层共用的运行底座。GrokBot、Muse 与 DeepSeek 仍是平行可替换的执行能力，不是三个层级。Laya/Jev 仍只作为传输层的可互换判断候选，演示以可复现的本地规则替代真实模型。
 
-`app/hub/project_agents.py` 的演示定义了内容、质检两组。默认写稿 → 按授权交接 → 质检 → 待人工打包与发布。缺少证据时，内容组传输 Agent 上报，Super-Agent 回派补证，基础层补入明确标记的演示样本并重写后再交接。高风险质检进入人工队列，不产生已发布状态。
+`app/hub/project_agents.py` 的演示定义了内容、质检两组。默认写稿 → 按授权交接 → 质检 → 交付验收。缺少证据时，内容组传输 Agent 上报，Super-Agent 回派补证，基础层补入明确标记的演示样本并重写后再交接。高风险稿件被隔离，不产生已发布状态。
 
 在无 `.env` 的干净检出中运行：
 
@@ -143,10 +146,10 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 |---|---|
 | `ok`（默认） | 只使用指定主模拟后端 |
 | `primary-unavailable` / `primary-invalid` | 主后端超时或返回无效，只切一次到另一边；方向可反转 |
-| `both-unavailable` | 两边失败，转人工 |
-| `uncertain` / `human-review` | 低置信或明确要求人工，不切换，直接转人工 |
+| `both-unavailable` | 两边失败，由最高层检查交接条件 |
+| `uncertain` / `human-review` | 不再切换后端，由最高层决定是否交质检 |
 
-`project_trace.json` 记录尝试顺序、模拟后端、结果和原因。人工转接在独立 `project.db` 里留一条 `decision_review` 待审任务，执行器不会自动领取；演示不含人工审批后的恢复入口。高风险质检照常拦截。模拟结果不代表模型准确率，不改变 GrokBot / Muse / DeepSeek 路由，也不会触发发布。
+`project_trace.json` 记录判断尝试与最高层决定。证据检查通过后，低置信、模型建议人审或双后端不可用，均可由 Super-Agent 回派独立质检，不能直接判定合格。工作流不会生成普通人工审核单。
 
 ### 控制面模块
 
@@ -156,7 +159,7 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 | 任务队列 | `app/hub/tasks.py` | 幂等键、领取、流转、重试退避、死信 |
 | 自愈 | `app/hub/heal.py` | 熔断器、预算护栏、自动降级、异常自动暂停 |
 | 健康检查 | `app/hub/health.py` | 队列积压、失败率、预算、熔断、暂停状态 |
-| 风险闸门 | `app/hub/gates.py` | 低风险待人工打包 / 中风险抽检 / 高风险强制人工 |
+| 风险闸门 | `app/hub/gates.py` | 低风险可交付 / 中风险由中枢抽检 / 高风险隔离 |
 | 执行器 | `app/hub/runner.py` | 队列领取、环节分发与失败重试推进 |
 | 调度 | `app/hub/scheduler.py` | 定时任务、全局暂停、异常捕获与告警 |
 
@@ -236,7 +239,7 @@ python3 -m app.cli run                                   # 启动调度循环（
 ## 安全底线（写死在代码里）
 
 1. **高风险内容永不自动发布**（`gates.py` 常量，不靠人记）。
-2. **打包和发布由人完成**：中枢给出质检结论和闸门决定，不代替人打包或点发布。
+2. **发布权由人掌握**。中枢交付结果，当前没有自动打包或平台发布入口。
 3. **不写爬虫**：指标靠后台导出与第三方数据工具导入。
 4. **密钥不入库**：`.env` + `.gitignore`。
 5. **一键暂停**：`pause` 后调度与任务领取全部停摆，`resume` 才恢复。

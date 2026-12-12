@@ -20,7 +20,7 @@ class ProjectAgentsTests(unittest.TestCase):
 
     def test_normal_handoff_and_queue(self):
         result = agents.run_project_demo()
-        self.assertEqual(result["status"], "awaiting_manual_packaging")
+        self.assertEqual(result["status"], "ready_for_acceptance")
         self.assertFalse(result["auto_publish"])
         self.assertEqual(json.loads(Path(result["audit"]).read_text()), result)
         self.assertEqual(len([e for e in result["events"] if e["kind"] == "assign_scope"]), 2)
@@ -40,7 +40,7 @@ class ProjectAgentsTests(unittest.TestCase):
 
     def test_low_confidence_escalates_and_returns_to_same_group(self):
         result = agents.run_project_demo("low-confidence")
-        self.assertEqual(result["status"], "awaiting_manual_packaging")
+        self.assertEqual(result["status"], "ready_for_acceptance")
         events = result["events"]
         [up] = [e for e in events if e["kind"] == "escalate"]
         [decision] = [e for e in events if e["kind"] == "super_decision"]
@@ -57,18 +57,18 @@ class ProjectAgentsTests(unittest.TestCase):
         self.assertEqual([e["revision"] for e in events
                           if e["kind"] == "worker_result" and e["step"] == "write"], [1, 2])
 
-    def test_high_risk_stays_at_human_gate(self):
+    def test_high_risk_isolated_by_super(self):
         result = agents.run_project_demo("high-risk")
-        self.assertEqual(result["status"], "awaiting_human")
+        self.assertEqual(result["status"], "super_blocked")
         self.assertFalse(result["auto_publish"])
         self.assertFalse(any(e["kind"] == "handover_up" for e in result["events"]))
         [review] = [e for e in result["events"] if e["kind"] == "worker_result" and e["step"] == "qc"]
-        self.assertEqual(review["status"], "awaiting_review")
+        self.assertEqual(review["status"], "super_blocked")
 
     def test_worker_blockage_stops_handoff(self):
         with patch.object(agents.runner, "drain_queue", return_value=0):
             result = agents.run_project_demo()
-        self.assertEqual(result["status"], "awaiting_human")
+        self.assertEqual(result["status"], "super_blocked")
         self.assertTrue(any(e.get("issue") == "worker_blocked" for e in result["events"]))
         self.assertFalse(any(e["kind"] == "handoff" for e in result["events"]))
 
