@@ -7,6 +7,9 @@ All notable changes to `ai-media-ops` will be documented in this file.
 ### 版本登记
 - 与本次成套交付统一登记为 v0.0.7。多平台数据采集、分析和反馈功能由独立项目交付，本仓未新增该模块，也未变更现有工作流。
 
+### 数据交接补充
+- 接收独立数据仓的 Markdown 快照与回执，核验项目、修订和摘要，落盘分析、反馈和有证据的创意 Brief；不自动发布。
+
 ## [0.0.6] - 2026-12-10
 
 ### Super-Agent 裁决（2026-12-12）
