@@ -19,6 +19,9 @@ python3 -m app.hub.feedback_ingest --transfer /path/to/02-transfer.md --out outp
 
 程序先核对项目、修订、模式和快照 SHA-256，再写 `analysis.md`、`feedback.md`。自营有同口径证据才写 `creative-brief.md` 和待审的 `creative-draft.md`；缺证或有冲突会停在待补证。不采集平台数据、不发内容或改经营规则。只将聚合证据传入，避免把原始导出和凭据放进 Git。
 
+
+可复制使用：[数据反馈到内容创作模板](docs/templates/creative-draft.md) · [合成验收草稿](docs/examples/creative-draft.sample.md)。
+
 ## 当前实现范围
 
 | 状态 | v0.0.7 的范围 |
