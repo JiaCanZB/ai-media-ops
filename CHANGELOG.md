@@ -9,6 +9,7 @@ All notable changes to `ai-media-ops` will be documented in this file.
 
 ### 数据交接补充
 - 接收独立数据仓的 Markdown 快照与回执，核验项目、修订和摘要，落盘分析、反馈和有证据的创意 Brief；不自动发布。
+- 增加可复跑的跨仓单项目验收。从合成双路采集到最终创作草稿，逐份回读 6 个 Markdown 文件并核验 SHA-256 引用。
 
 ## [0.0.6] - 2026-12-10
 

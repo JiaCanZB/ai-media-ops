@@ -19,6 +19,16 @@ python3 -m app.hub.feedback_ingest --transfer /path/to/02-transfer.md --out outp
 
 程序先核对项目、修订、模式和快照 SHA-256，再写 `analysis.md`、`feedback.md`。自营有同口径证据才写 `creative-brief.md` 和待审的 `creative-draft.md`；缺证或有冲突会停在待补证。不采集平台数据、不发内容或改经营规则。只将聚合证据传入，避免把原始导出和凭据放进 Git。
 
+### 单项目闭环验收
+
+将两个仓库的待交付版本放在相邻目录，从 `ai-media-ops` 根目录执行：
+
+```bash
+python3 scripts/verify_feedback_loop.py --collection-repo ../ai-media-data-feedback
+```
+
+命令在新建临时目录中用抖音、TikTok 的合成数据跑通两路采集、Markdown 交接、接收分析、反馈方案与创意草稿。它逐份回读并核对六个 Markdown 文件的项目、修订和 SHA-256 引用，确认最终稿处于待验收状态且未获发布授权。通过时输出 `status: passed`、项目修订及最终稿摘要，失败时返回非零退出码。每次版本更新后重跑，保留输出供验收。此命令验证离线流程，真实账号连接和平台授权需另行验证。
+
 
 可复制使用：[数据反馈到内容创作模板](docs/templates/creative-draft.md) · [合成验收草稿](docs/examples/creative-draft.sample.md)。
 
