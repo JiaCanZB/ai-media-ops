@@ -8,6 +8,7 @@ import os
 import re
 import tempfile
 from pathlib import Path
+from datetime import datetime
 
 FENCE = chr(96) * 3
 LIMIT = 2_000_000
@@ -95,6 +96,49 @@ def analyze(data: dict) -> dict:
             "limits": "只配对同一口径；对标公开计数不可推断转粉、曝光或成交。"}
 
 
+GROWTH = "follows_per_1000_unique_viewers"
+SCOPE = ("platform", "account", "start", "end", "cohort")
+PLATFORMS = {"douyin", "kuaishou", "xiaohongshu", "x", "facebook", "tiktok"}
+
+
+def target_scope(target):
+    if target is None:
+        return None
+    if set(target) != set(SCOPE) or target["platform"] not in PLATFORMS or target["cohort"] not in {"organic", "paid"}:
+        raise ValueError("目标字段、平台或流量口径无效")
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", target["account"]):
+        raise ValueError("目标账号须是项目代号")
+    start, end = (target[k] for k in ("start", "end"))
+    for stamp in (start, end):
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", stamp):
+            raise ValueError("目标窗口须使用 UTC 秒精度 ISO 时间")
+        datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    if start >= end:
+        raise ValueError("目标窗口起止无效")
+    return dict(target)
+
+
+def select_baseline(analysis, rows, target):
+    if analysis["isolated"]:
+        return None, "isolated_evidence"
+    evidence = analysis["baselines"]
+    if target:
+        matches = [x for x in evidence if x["metric"] == GROWTH
+                   and not x.get("content_id") and all(x[k] == target[k] for k in SCOPE)]
+    else:
+        # Count candidate scopes before checking for complete numerator/denominator:
+        # a second account with missing evidence must not silently lose to the first.
+        scopes = {tuple(x[k] for k in SCOPE) for x in rows
+                  if x["role"] == "owned"}
+        if len(scopes) > 1:
+            return None, "target_required"
+        growth = [x for x in evidence if x["metric"] == GROWTH and not x.get("content_id")]
+        matches = growth or [x for x in evidence if x["metric"] != GROWTH]
+    if len(matches) != 1:
+        return None, "ambiguous_baseline" if matches else "missing_baseline"
+    return matches[0], None
+
+
 def save(root: Path, kind: str, source: dict, body: dict, summary: str) -> dict:
     data = {**{k: source[k] for k in ("schema", "project", "revision")}, "kind": kind, "data": body}
     raw = (f"# {kind}\n\n{summary}\n\n" + FENCE + "json\n" +
@@ -121,10 +165,14 @@ def save(root: Path, kind: str, source: dict, body: dict, summary: str) -> dict:
     return ref(name, raw)
 
 
-def run(transfer: Path, out: Path) -> dict:
+def run(transfer: Path, out: Path, *, target=None) -> dict:
+    target = target_scope(target)
     snapshot, snap_ref = receive(transfer)
+    if target and snapshot["data"].get("privacy") == "project_aliases_v1" and not re.fullmatch(r"acct-[0-9a-f]{40}", target["account"]):
+        raise ValueError("实采目标账号须为采集仓生成的项目代号")
     analysis = analyze(snapshot["data"])
-    root = out / snapshot["project"] / snapshot["revision"]
+    scope_digest = hashlib.sha256(json.dumps(target, sort_keys=True).encode()).hexdigest()
+    root = out / snapshot["project"] / snapshot["revision"] / ("v009-" + scope_digest)
     root.mkdir(parents=True, exist_ok=True)
     mode = snapshot["data"]["mode"]
     a = save(root, "analysis", snapshot, {**analysis, "snapshot": snap_ref, "mode": mode},
@@ -132,15 +180,13 @@ def run(transfer: Path, out: Path) -> dict:
     claimed = envelope(raw_read(root / a["file"]), "analysis")
     if claimed["data"]["snapshot"] != snap_ref or ref(a["file"], raw_read(root / a["file"])) != a:
         raise ValueError("分析回执不匹配")
-    evidence = claimed["data"]["baselines"]
-    choice = next((x for x in evidence if x["metric"] == "follows_per_1000_unique_viewers"), None)
-    choice = choice or (evidence[0] if evidence else None)
-    ready = not analysis["isolated"] and choice is not None
+    choice, hold = select_baseline(claimed["data"], snapshot["data"]["records"], target)
+    ready = choice is not None
     status = "brief_ready_for_review" if ready else "awaiting_evidence"
     hypothesis = "下个等长同口径窗口只调整开场，单独验证表现变化。"
     f = save(root, "feedback", snapshot,
-             {"analysis": a, "status": status, "mode": mode,
-              "proposal": hypothesis if ready else "补齐数据权限、口径或分母，再重跑",
+             {"analysis": a, "status": status, "mode": mode, "target": target, "hold_reason": hold,
+              "proposal": hypothesis if ready else "核对目标账号与窗口，补齐唯一可比证据后重跑",
               "evidence": choice if ready else None},
              hypothesis if ready else "缺证或存在冲突，不输出创作建议。")
     brief = draft = None
@@ -152,7 +198,7 @@ def run(transfer: Path, out: Path) -> dict:
         x = feedback["evidence"]
         brief = save(root, "creative-brief", snapshot,
                      {"feedback": f, "mode": mode, "status": status, "owner": "内容负责人",
-                      "objective": feedback["proposal"], "baseline": x, "validation_metric": x["metric"],
+                      "objective": feedback["proposal"], "target": feedback["target"], "baseline": x, "validation_metric": x["metric"],
                       "controls": "保持题材、长度与流量口径尽量一致；不同窗口不可归因；不自动发布。"},
                      f'创意 Brief，待人审。仅调整前 3 秒开场；复测 {x["metric"]}（基线 {x["value"]}）。不自动发布。')
         raw_brief = raw_read(root / brief["file"])
@@ -176,9 +222,14 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--transfer", required=True, type=Path, help="采集仓输出 02-transfer.md；快照同目录")
     cli.add_argument("--out", required=True, type=Path)
+    for field in SCOPE:
+        cli.add_argument("--target-" + field, help="涨粉目标字段；五项须同时提供")
     args = cli.parse_args()
+    target = {k: getattr(args, "target_" + k) for k in SCOPE}
+    if any(v is not None for v in target.values()) and not all(target.values()):
+        cli.error("涨粉目标需同时提供平台、账号代号、UTC 开始、UTC 结束和流量口径")
     try:
-        result = run(args.transfer, args.out)
+        result = run(args.transfer, args.out, target=target if any(target.values()) else None)
     except (ValueError, TypeError, KeyError, OSError, AttributeError) as exc:
         cli.exit(2, f"拒绝接收，未生成可用创作方案（{type(exc).__name__}）。\n")
     print(json.dumps(result, ensure_ascii=False))

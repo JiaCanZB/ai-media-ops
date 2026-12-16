@@ -75,6 +75,7 @@ def post_openai_compatible(
     price_cache_hit_per_1k: float = 0.0,
     price_out_per_1k: float = 0.0,
     extra_payload: dict | None = None,
+    require_complete_json: bool = False,
 ) -> ToolResult:
     """统一 OpenAI 兼容协议封装：静态 system 前缀置前以命中前缀缓存，并记录缓存与推理信息。"""
     import httpx  # 延迟导入：无依赖模式下不影响离线运行与测试
@@ -99,7 +100,8 @@ def post_openai_compatible(
     resp = httpx.post(url, headers=headers, json=payload, timeout=60)
     resp.raise_for_status()
     body = resp.json()
-    message = body["choices"][0]["message"]
+    choice = body["choices"][0]
+    message = choice["message"]
     raw = message.get("content") or ""
     reasoning_content = message.get("reasoning_content") or ""
 
@@ -116,8 +118,22 @@ def post_openai_compatible(
         + (cache_hit / 1000.0) * hit_rate
         + (tokens_out / 1000.0) * price_out_per_1k
     )
+    if require_complete_json:
+        # DeepSeek JSON mode can still return an empty or length-truncated response.
+        # Do not put provider response bodies, thinking or snippets into traces.
+        try:
+            if choice.get("finish_reason") != "stop" or message.get("tool_calls"):
+                raise ValueError("unexpected finish reason")
+            data = json.loads(raw)
+            if not isinstance(data, dict) or not data:
+                raise ValueError("expected nonempty JSON object")
+        except (ValueError, TypeError):
+            raise BilledResponseError(tokens_in, tokens_out, cache_hit, round(cost_cny, 6)) from None
+        reasoning_content = ""
+    else:
+        data = extract_json(raw)
     return ToolResult(
-        data=extract_json(raw),
+        data=data,
         raw=raw,
         tool=tool_name,
         model=model,
@@ -127,6 +143,14 @@ def post_openai_compatible(
         cost_cny=round(cost_cny, 6),
         reasoning_content=reasoning_content,
     )
+
+
+class BilledResponseError(ValueError):
+    """An unusable metered result; only safe accounting fields survive."""
+    def __init__(self, tokens_in, tokens_out, cache_hit, cost_cny):
+        super().__init__("模型未返回完整 JSON，结果已丢弃")
+        self.tokens_in, self.tokens_out = tokens_in, tokens_out
+        self.cache_hit, self.cost_cny = cache_hit, cost_cny
 
 
 class BaseHubTool:

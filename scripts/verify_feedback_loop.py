@@ -69,6 +69,9 @@ def verify(collection, ops, output):
     received = run_cli(
         ops, "app.hub.feedback_ingest", "--transfer", collection_dir / transfer_ref["file"],
         "--out", output / "received",
+        "--target-platform", "douyin", "--target-account", "douyin-owned-fixture",
+        "--target-start", "2026-12-11T00:00:00Z", "--target-end", "2026-12-12T00:00:00Z",
+        "--target-cohort", "organic",
     )
     receive_dir = Path(received["directory"])
     parent = snapshot_ref
@@ -81,6 +84,9 @@ def verify(collection, ops, output):
         payload, reference = read_markdown(receive_dir, kind, project, revision)
         check(payload[previous] == parent and received[field] == reference, f"{kind} 的摘要链不匹配")
         check(payload["mode"] == "sample", f"{kind} 缺少合成样本标记")
+        if kind == "creative-brief":
+            check(payload["baseline"]["account"] == "douyin-owned-fixture"
+                  and payload["baseline"]["value"] == 10, "旧两平台项目未使用指定的抖音涨粉基线")
         parent = reference
     check(received["status"] == "brief_ready_for_review", "中枢未生成可验收方案")
     check(payload["status"] == "draft_for_review" and payload["publish"] is False, "草稿状态错误")

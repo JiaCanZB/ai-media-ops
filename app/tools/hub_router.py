@@ -8,7 +8,7 @@ from app.config import SETTINGS
 from app.db import now, session
 from app.hub import heal
 from app.notify import notify
-from app.tools.base import BaseHubTool, ToolResult
+from app.tools.base import BilledResponseError, BaseHubTool, ToolResult
 from app.tools.deepseek import DeepSeekTool
 from app.tools.grokbot import GrokBotTool
 from app.tools.mock import MockTool
@@ -174,6 +174,11 @@ def run_step(
         except Exception as exc:
             latency_ms = int((time.monotonic() - t0) * 1000)
             heal.record_failure(name, db=db)
+            metered = isinstance(exc, BilledResponseError)
+            if metered:
+                heal.record_cost(step, name, exc.tokens_in + exc.tokens_out, exc.cost_cny, db=db)
+                budget_ok = heal.budget_ok(0, db=db)
+            error = str(exc) if name != "deepseek" or metered else type(exc).__name__
             _record_trace(
                 trace_id=trace_id,
                 task_id=task_id,
@@ -183,11 +188,15 @@ def run_step(
                 path_type=path_type,
                 status="error",
                 latency_ms=latency_ms,
-                error=str(exc),
+                error=error,
+                tokens_in=exc.tokens_in if metered else 0,
+                tokens_out=exc.tokens_out if metered else 0,
+                cache_hit_tokens=exc.cache_hit if metered else 0,
+                cost_cny=exc.cost_cny if metered else 0,
                 db=db,
             )
             next_name = chain[idx + 1] if idx + 1 < len(chain) else "mock"
-            notify(f"中枢工具 {name} 在环节 {step} 失败，切换至 {next_name}：{exc}", level="warn")
+            notify(f"中枢工具 {name} 在环节 {step} 失败，切换至 {next_name}：{error}", level="warn")
 
     t0 = time.monotonic()
     res = MockTool().execute(step, system, user, context=context)
