@@ -77,7 +77,10 @@ class Settings:
     # 工具 3：DeepSeek
     deepseek_base_url: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
     deepseek_api_key: str = os.getenv("DEEPSEEK_API_KEY", "")
-    deepseek_model: str = os.getenv("DEEPSEEK_MODEL", "")
+    deepseek_model: str = os.getenv("DEEPSEEK_MODEL", "deepseek-flash")
+    deepseek_allow_remote: bool = os.getenv("DEEPSEEK_ALLOW_REMOTE", "0").strip() == "1"
+    deepseek_max_tokens: int = _int("DEEPSEEK_MAX_TOKENS", "2048")
+    deepseek_reasoning_effort: str = os.getenv("DEEPSEEK_REASONING_EFFORT", "low").strip()
     deepseek_price_in_per_1k: float = _float("DEEPSEEK_PRICE_IN_PER_1K", "0")
     deepseek_price_cache_hit_per_1k: float = _float("DEEPSEEK_PRICE_CACHE_HIT_PER_1K", "0")
     deepseek_price_out_per_1k: float = _float("DEEPSEEK_PRICE_OUT_PER_1K", "0")

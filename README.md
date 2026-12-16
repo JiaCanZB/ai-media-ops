@@ -27,7 +27,7 @@ python3 -m app.hub.feedback_ingest --transfer /path/to/02-transfer.md --out outp
 python3 scripts/verify_feedback_loop.py --collection-repo ../ai-media-data-feedback
 ```
 
-命令在新建临时目录中用抖音、TikTok 的合成数据跑通两路采集、Markdown 交接、接收分析、反馈方案与创意草稿。它逐份回读并核对六个 Markdown 文件的项目、修订和 SHA-256 引用，确认最终稿处于待验收状态且未获发布授权。通过时输出 `status: passed`、项目修订及最终稿摘要，失败时返回非零退出码。每次版本更新后重跑，保留输出供验收。此命令验证离线流程，真实账号连接和平台授权需另行验证。
+命令在新建临时目录中用抖音、TikTok 的合成数据跑通两路采集、Markdown 交接、接收分析、反馈方案与抖音指定目标的创意草稿。它逐份回读并核对六个 Markdown 文件的项目、修订和 SHA-256 引用，确认最终稿处于待验收状态且未获发布授权。通过时输出 `status: passed`、项目修订及最终稿摘要，失败时返回非零退出码。每次版本更新后重跑，保留输出供验收。此命令验证离线流程，真实账号连接和平台授权需另行验证。
 
 
 可复制使用：[数据反馈到内容创作模板](docs/templates/creative-draft.md) · [合成验收草稿](docs/examples/creative-draft.sample.md)。
@@ -200,6 +200,20 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 
 ---
 
+## v0.0.9：指定涨粉目标与 DeepSeek 1214
+
+采集交接仍由本地规则核验；接收命令不调用模型。涨粉目标按平台、项目内账号代号、UTC 窗口与流量口径精确匹配，指标固定为每千独立观众新关注数。主号缺证、有两条同口径候选或快照含隔离问题时，只输出分析和反馈，不借用店铺、旧窗口、点赞率或不同流量口径。未指定目标且有多个自营范围时，也只反馈。新版输出目录按目标隔离，同一目标复跑可追踪，未覆盖旧版产物。
+
+```bash
+python3 -m app.hub.feedback_ingest --transfer /path/to/02-transfer.md --out output   --target-platform douyin --target-account PROJECT_ACCOUNT_ALIAS   --target-start 2026-12-14T00:00:00Z --target-end 2026-12-14T01:00:00Z   --target-cohort organic
+```
+
+实采请用同一采集项目内实际生成的代号；全量流量未分割时不能标成 `organic` 或 `paid`。无唯一有效证据时不生成 Brief 和草稿。
+
+[DeepSeek V4.1-Flash-1214](https://api-docs.deepseek.com/zh-cn/news/news261214/) 在官方服务仍用 [`deepseek-flash`](https://api-docs.deepseek.com/quick_start/pricing/)。本仓将其作为已有平级文本工具的可选配置；默认 Mock，不接入电脑操作、自动发布或视觉输入。提供明确的 [Thinking 开关](https://api-docs.deepseek.com/guides/thinking_mode/)、可选推理力度、输出上限（128–8192，默认 2048），不接受截断结果或未请求的工具调用。DeepSeek 未显式开启、未填正数输入和输出价格或未配置有效接口时不会发请求。输入／输出按每千 Token 人民币配置；缓存价未填时按普通输入价估算。计费统计是记录值，不是支付方账单。接口更新沿用滚动别名，不保证以后固定在 1214；做对照时记日期和接口返回的服务信息。
+
+要比较质量，先用相同的合成审核/写作输入和 Mock 验证业务契约；经授权后才用独立测试库开启远程对照，记录证据引用准确率、结构合格率、用时、降级和成本，不送真实样表。平台连接、模型线上表现与实际价格均未在离线验收中验证。
+
 ## 接入真实工具（GrokBot / Muse / DeepSeek）
 
 复制 `.env.example` 为 `.env` 后按需填写一套或多套工具：
@@ -224,14 +238,17 @@ MUSE_MODEL=
 MUSE_PRICE_IN_PER_1K=0
 MUSE_PRICE_OUT_PER_1K=0
 
-# 工具 3：DeepSeek（支持自动前缀缓存与推理模式）
+# 工具 3：DeepSeek（保持 0 时不发送远程请求）
+DEEPSEEK_ALLOW_REMOTE=0
 DEEPSEEK_BASE_URL=https://api.deepseek.com/v1
 DEEPSEEK_API_KEY=
-DEEPSEEK_MODEL=
+DEEPSEEK_MODEL=deepseek-flash
 DEEPSEEK_PRICE_IN_PER_1K=0
 DEEPSEEK_PRICE_CACHE_HIT_PER_1K=0
 DEEPSEEK_PRICE_OUT_PER_1K=0
 DEEPSEEK_THINKING=0
+DEEPSEEK_REASONING_EFFORT=low
+DEEPSEEK_MAX_TOKENS=2048
 ```
 
 ---
