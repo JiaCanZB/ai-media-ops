@@ -1,6 +1,6 @@
 # ai-media-ops（v0.0.11）
 
-> 当前版本：`v0.0.11` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation-public>
+> 当前版本：`v0.0.11` ｜ 变更记录见 [CHANGELOG.md](./CHANGELOG.md) ｜ 配套框架文档：<https://github.com/JiaCanZB/ai-media-automation>
 
 AI 自媒体运营系统的**可运行中枢**。
 
@@ -28,7 +28,7 @@ python3 -m app.cli trend --platform douyin --window 24h --source batch --week 20
 
 ## 接收外部采集档（v0.0.7 补充）
 
-[数据采集与反馈仓](https://github.com/JiaCanZB/ai-media-data-feedback-public)负责生成 Markdown 快照与交接回执。本仓拿同目录的 `01-snapshot.md` 和 `02-transfer.md` 做接收、口径对齐、分析、反馈和下一步创意 Brief：
+[数据采集与反馈仓](https://github.com/JiaCanZB/ai-media-data-feedback)负责生成 Markdown 快照与交接回执。本仓拿同目录的 `01-snapshot.md` 和 `02-transfer.md` 做接收、口径对齐、分析、反馈和下一步创意 Brief：
 
 ```bash
 python3 -m app.hub.feedback_ingest --transfer /path/to/02-transfer.md --out output/received
@@ -141,7 +141,7 @@ env -i PATH="$PATH" HOME="$HOME" OPS_TOOL=mock OPS_FALLBACK_TOOL=mock python3 -m
 | `missing-evidence` | 0 | `super_blocked` | 重查一次仍缺证，记录 `missing_evidence`，不生成草稿 |
 | `emergency` | 0 | `awaiting_human` | 模拟已确认、未受控的持续事故，停止流程并登记一条紧急任务 |
 
-在 `data/demos/workflow-*/workflow_trace.json` 中查看 `super_decision`。只有 `human_intervention=true` 才代表中途需要人介入。`workflow.db` 的任务表保存执行进度，`super_blocked` 是隔离记录，`awaiting_review` 是紧急记录。详见[验收查询](https://github.com/JiaCanZB/ai-media-automation-public/blob/main/10-execution-plan.md#五组工作流验收)。
+在 `data/demos/workflow-*/workflow_trace.json` 中查看 `super_decision`。只有 `human_intervention=true` 才代表中途需要人介入。`workflow.db` 的任务表保存执行进度，`super_blocked` 是隔离记录，`awaiting_review` 是紧急记录。详见[验收查询](https://github.com/JiaCanZB/ai-media-automation/blob/main/10-execution-plan.md#五组工作流验收)。
 
 `--max-reworks` 可设 0–10，默认 1，`rework-exhausted` 默认 2。设为 0 时不返工，`stale-audit` 会提前触发返工上限。可重复指定不同组的人数，例如 `--workers creative=1 --workers audit=1`。使用 `--decision-case` 时需同时指定 `--decision-backend laya` 或 `jev`，只模拟是否交审核。
 
